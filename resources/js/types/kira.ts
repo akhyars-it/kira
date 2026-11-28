@@ -1,0 +1,211 @@
+export type AccountType = 'bank' | 'ewallet' | 'cash' | 'credit';
+
+export type Institution =
+    | 'mae'
+    | 'maybank'
+    | 'tng'
+    | 'bank_islam'
+    | 'cimb'
+    | 'public_bank'
+    | 'rhb'
+    | 'hlb'
+    | 'gxbank'
+    | 'boost'
+    | 'grabpay'
+    | 'kwsp'
+    | 'asb'
+    | 'tabung_haji'
+    | 'cash'
+    | 'credit'
+    | 'other';
+
+export type CardTheme =
+    | 'obsidian'
+    | 'rose_gold'
+    | 'glacier'
+    | 'midnight'
+    | 'emerald';
+
+export interface Account {
+    id: number;
+    name: string;
+    type: AccountType;
+    institution: Institution | null;
+    card_theme: CardTheme;
+    color: string;
+    balance_sen: number;
+    credit_limit_sen: number | null;
+    count_in_available_funds: boolean;
+    sort_order: number;
+    transactions_count: number;
+    incoming_transfers_count: number;
+}
+
+export interface Category {
+    id: number;
+    name: string;
+    kind: 'expense' | 'income';
+    bucket: 'needs' | 'wants' | 'savings';
+    icon: string;
+}
+
+export type CommitmentKind =
+    | 'utility_bill'
+    | 'rent_housing'
+    | 'insurance_takaful'
+    | 'subscription'
+    | 'bnpl_instalment'
+    | 'bnpl_postpaid'
+    | 'loan_financing';
+
+export type BillingCycle =
+    | 'weekly'
+    | 'monthly'
+    | 'quarterly'
+    | 'biannual'
+    | 'yearly';
+
+export interface Commitment {
+    id: number;
+    title: string;
+    kind: CommitmentKind;
+    provider: string | null;
+    billing_cycle: BillingCycle;
+    amount_sen: number;
+    due_day: number;
+    total_installments: number | null;
+    paid_installments: number;
+    principal_total_sen: number | null;
+    remaining_balance_sen: number | null;
+    credit_limit_sen: number | null;
+    first_payment_sen: number | null;
+    auto_record: boolean;
+    status: 'active' | 'paused' | 'completed';
+    account_id: number | null;
+    category_id: number | null;
+    last_paid_date: string | null;
+}
+
+export type TransactionType = 'expense' | 'income' | 'transfer';
+
+export type TransactionSource =
+    | 'manual'
+    | 'csv_import'
+    | 'pdf_import'
+    | 'notification_parser';
+
+export type PaymentMethod =
+    | 'qr'
+    | 'transfer'
+    | 'card'
+    | 'cash'
+    | 'ewallet'
+    | 'auto_debit';
+
+export interface TransactionItem {
+    id: number;
+    type: TransactionType;
+    account_id: number;
+    to_account_id: number | null;
+    category_id: number | null;
+    recurring_commitment_id: number | null;
+    savings_goal_id: number | null;
+    iou_id: number | null;
+    /** Set on IOU transfers, which move a single account in or out. */
+    iou_flow: 'in' | 'out' | null;
+    amount_sen: number;
+    merchant_or_note: string;
+    transacted_on: string;
+    source: TransactionSource;
+    payment_method: PaymentMethod;
+    account: { id: number; name: string } | null;
+    to_account: { id: number; name: string } | null;
+    category: { id: number; name: string; icon: string } | null;
+}
+
+export interface BudgetItem {
+    id: number;
+    category_id: number | null;
+    month: string;
+    limit_sen: number;
+}
+
+export interface SavingsGoal {
+    id: number;
+    title: string;
+    icon: string;
+    target_sen: number;
+    saved_sen: number;
+    monthly_target_sen: number | null;
+    deadline: string | null;
+    status: 'active' | 'completed';
+}
+
+export interface Iou {
+    id: number;
+    direction: 'owed_to_me' | 'i_owe';
+    person_name: string;
+    note: string | null;
+    amount_sen: number;
+    account_id: number | null;
+    occurred_on: string;
+    due_on: string | null;
+    is_settled: boolean;
+    settled_on: string | null;
+    settlement_account_id: number | null;
+    account: { id: number; name: string; is_archived: boolean } | null;
+    settlement_account: { id: number; name: string } | null;
+    /** Ledger entries linked to this IOU; zero means no balance was ever moved. */
+    transactions_count: number;
+}
+
+export interface ImportBatchItem {
+    id: number;
+    filename: string;
+    source_type: string;
+    imported_count: number;
+    skipped_duplicates: number;
+    created_at: string;
+}
+
+export interface MonthStats {
+    income_sen: number;
+    expense_sen: number;
+}
+
+export type SortOrder = 'newest' | 'oldest' | 'largest' | 'smallest' | 'name';
+
+export interface LedgerFilters {
+    search: string;
+    month: string | null;
+    day: string | null;
+    type: 'all' | TransactionType;
+    minSen: number | null;
+    maxSen: number | null;
+    categoryId: number | null;
+    accountId: number | null;
+    source: 'all' | TransactionSource;
+    sort: SortOrder;
+}
+
+export type PlanFilter = 'all' | 'spend' | 'save' | 'owe' | 'people';
+
+export type TabId = 'home' | 'ledger' | 'plans' | 'tools';
+
+export type SheetState =
+    | { name: 'quick' }
+    | { name: 'transaction'; type?: TransactionType; accountId?: number | null }
+    | { name: 'parse' }
+    | { name: 'csv' }
+    | { name: 'payment' }
+    | { name: 'detail'; transactionId: number }
+    | { name: 'commitment'; commitmentId: number | null; group?: 'bills' | 'debt' }
+    | { name: 'budget'; categoryId: number | null }
+    | { name: 'goal' }
+    | { name: 'goal-detail'; goalId: number }
+    | { name: 'iou' }
+    | { name: 'iou-settle'; iouId: number }
+    | { name: 'accounts' }
+    | { name: 'account'; accountId: number | null }
+    | { name: 'capture' }
+    | { name: 'backup' };

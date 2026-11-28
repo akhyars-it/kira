@@ -1,0 +1,79 @@
+{
+    "name": "nativephp/plugin-notification-capture",
+    "version": "1.0.0",
+    "description": "Capture Malaysian bank/e-wallet notifications for Kira",
+    "namespace": "NotificationCapture",
+    "keywords": ["notifications", "kira", "malaysia"],
+    "category": "utilities",
+    "license": "MIT",
+    "pricing": {
+        "type": "free"
+    },
+    "author": {
+        "name": "Amirul",
+        "email": "akira@kira.local",
+        "url": ""
+    },
+    "homepage": "",
+    "repository": "",
+    "funding": [],
+    "platforms": [
+        "android",
+        "ios"
+    ],
+    "icon": "resources/icon.png",
+    "screenshots": [],
+    "bridge_functions": [
+        {
+            "name": "NotificationCapture.OpenNotificationAccessSettings",
+            "android": "com.nativephp.plugins.notification_capture.NotificationCaptureFunctions.OpenNotificationAccessSettings",
+            "ios": "NotificationCaptureFunctions.OpenNotificationAccessSettings",
+            "description": "Open Android notification listener access settings"
+        },
+        {
+            "name": "NotificationCapture.GetStatus",
+            "android": "com.nativephp.plugins.notification_capture.NotificationCaptureFunctions.GetStatus",
+            "ios": "NotificationCaptureFunctions.GetStatus",
+            "description": "Check whether notification access is enabled"
+        },
+        {
+            "name": "NotificationCapture.Ingest",
+            "android": "com.nativephp.plugins.notification_capture.NotificationCaptureFunctions.Ingest",
+            "ios": "NotificationCaptureFunctions.Ingest",
+            "description": "Manually ingest notification text into Kira"
+        }
+    ],
+    "android": {
+        "min_version": 29,
+        "permissions": [],
+        "repositories": [],
+        "dependencies": {
+            "implementation": []
+        },
+        "activities": [],
+        "services": [],
+        "receivers": [],
+        "providers": []
+    },
+    "ios": {
+        "min_version": "15.0",
+        "permissions": [],
+        "repositories": [],
+        "dependencies": {
+            "swift_packages": [],
+            "pods": []
+        }
+    },
+    "assets": {
+        "android": [],
+        "ios": []
+    },
+    "secrets": [],
+    "events": [
+        "Nativephp\\NotificationCapture\\Events\\NotificationCaptureCompleted"
+    ],
+    "service_provider": "Nativephp\\NotificationCapture\\NotificationCaptureServiceProvider",
+    "hooks": {
+        "copy_assets": "nativephp:notification-capture:copy-assets"
+    }
+}
