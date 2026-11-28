@@ -1,39 +1,46 @@
 <script setup lang="ts">
 import { useBackLayer } from '@/composables/useAndroidBackStack';
 import type { Account, Category, MonthStats } from '@/types/kira';
-import { router } from '@inertiajs/vue3';
 import { GripVertical } from 'lucide-vue-next';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import AccountCard from './AccountCard.vue';
 import CardBack from './CardBack.vue';
 
 const props = defineProps<{
+    /** The cards of this stack, in saved order. */
     accounts: Account[];
+    /** Every account, offered as a transfer destination. */
+    allAccounts: Account[];
     categories: Category[];
     statsFor: (accountId: number) => MonthStats;
-    activeId: number | null;
+    frontId: number | null;
+    reordering: boolean;
 }>();
 
-const emit = defineEmits<{ select: [accountId: number] }>();
+const emit = defineEmits<{
+    select: [accountId: number];
+    reorder: [ids: number[], revert: () => void];
+}>();
 
 const STRIP = 72;
 const FULL = 196;
 const BACK = 344;
-const GAP = 10;
-const LONG_PRESS_MS = 450;
+const CYCLE_DISTANCE = 36;
+const FLIP_DISTANCE = 40;
 
 const order = ref<number[]>([]);
+const resetOrder = () => (order.value = props.accounts.map((account) => account.id));
 
-watch(
-    () => props.accounts.map((account) => account.id).join(),
-    () => (order.value = props.accounts.map((account) => account.id)),
-    { immediate: true },
-);
+watch(() => props.accounts.map((account) => account.id).join(), resetOrder, { immediate: true });
 
 const ordered = computed(() =>
     order.value
         .map((id) => props.accounts.find((account) => account.id === id))
         .filter((account): account is Account => Boolean(account)),
+);
+
+const frontIndex = computed(() =>
+    Math.max(0, ordered.value.findIndex((account) => account.id === props.frontId)),
 );
 
 const flippedId = ref<number | null>(null);
@@ -42,41 +49,59 @@ const unflip = () => (flippedId.value = null);
 useBackLayer(() => flippedId.value !== null, unflip);
 
 watch(
-    () => props.activeId,
-    (id) => {
-        if (flippedId.value !== id) {
+    () => [props.frontId, props.reordering],
+    () => {
+        if (flippedId.value !== props.frontId || props.reordering) {
             unflip();
         }
     },
 );
 
+/** Bring the next (1) or previous (-1) card to the front. */
+const cycle = (step: 1 | -1) => {
+    const count = ordered.value.length;
+
+    if (count > 1) {
+        emit('select', ordered.value[(frontIndex.value + step + count) % count].id);
+    }
+};
+
+const toggleFlip = () => {
+    const front = ordered.value[frontIndex.value];
+
+    if (front) {
+        flippedId.value = flippedId.value === front.id ? null : front.id;
+        emit('select', front.id);
+    }
+};
+
 const drag = ref<{
     id: number;
     startY: number;
     startIndex: number;
-    startTop: number;
     top: number;
     startOrder: string;
 } | null>(null);
 
 const layout = computed(() => {
-    const activeIndex = ordered.value.findIndex((a) => a.id === props.activeId);
-    const activeHeight = flippedId.value === props.activeId ? BACK : FULL;
+    const count = ordered.value.length;
 
     return ordered.value.map((account, index) => {
-        // While dragging, every card closes up so positions map directly to slots.
-        const spread = !drag.value && activeIndex >= 0 && index > activeIndex;
-        const active = !drag.value && index === activeIndex;
         const dragged = drag.value?.id === account.id;
+        // The front card sits at the bottom; the next one waits directly behind it.
+        const slot = props.reordering
+            ? index
+            : count - 1 - ((index - frontIndex.value + count) % count);
+        const front = !props.reordering && index === frontIndex.value;
 
         return {
             account,
-            active,
+            front,
             dragged,
-            collapsed: !active && index < ordered.value.length - 1 && !dragged,
-            top: dragged ? drag.value!.top : index * STRIP + (spread ? activeHeight - STRIP + GAP : 0),
-            height: active ? activeHeight : FULL,
-            z: dragged ? 100 : index + 1,
+            collapsed: slot < count - 1 && !dragged,
+            top: dragged ? drag.value!.top : slot * STRIP,
+            height: front && flippedId.value === account.id ? BACK : FULL,
+            z: dragged ? 100 : slot + 1,
         };
     });
 });
@@ -84,17 +109,6 @@ const layout = computed(() => {
 const height = computed(() =>
     layout.value.reduce((max, card) => Math.max(max, card.top + card.height), 0),
 );
-
-const persist = () => {
-    router.post(
-        '/accounts/reorder',
-        { ids: order.value },
-        {
-            preserveScroll: true,
-            onError: () => (order.value = props.accounts.map((a) => a.id)),
-        },
-    );
-};
 
 const moveTo = (id: number, index: number) => {
     const next = order.value.filter((value) => value !== id);
@@ -107,95 +121,125 @@ const nudge = (id: number, delta: number) => {
     moveTo(id, order.value.indexOf(id) + delta);
 
     if (before !== order.value.join()) {
-        persist();
+        emit('reorder', order.value, resetOrder);
     }
 };
 
-let pressTimer: number | undefined;
-let pressOrigin = { x: 0, y: 0 };
-let suppressClick = false;
-
-const cancelPress = () => window.clearTimeout(pressTimer);
-
-const onMove = (event: PointerEvent) => {
-    if (!drag.value) {
-        return;
+const onDragMove = (event: PointerEvent) => {
+    if (drag.value) {
+        const distance = event.clientY - drag.value.startY;
+        drag.value.top = drag.value.startIndex * STRIP + distance;
+        moveTo(drag.value.id, drag.value.startIndex + Math.round(distance / STRIP));
     }
-
-    const distance = event.clientY - drag.value.startY;
-    drag.value.top = drag.value.startTop + distance;
-    // Slots follow the distance travelled: the gap under the open card must not count.
-    moveTo(drag.value.id, drag.value.startIndex + Math.round(distance / STRIP));
 };
 
 const endDrag = () => {
-    window.removeEventListener('pointermove', onMove);
+    window.removeEventListener('pointermove', onDragMove);
     window.removeEventListener('pointerup', endDrag);
     window.removeEventListener('pointercancel', endDrag);
 
     if (drag.value && drag.value.startOrder !== order.value.join()) {
-        persist();
+        emit('reorder', order.value, resetOrder);
     }
 
     drag.value = null;
-    // The click that follows a drag must not flip the card.
-    window.setTimeout(() => (suppressClick = false), 0);
 };
 
 const startDrag = (id: number, clientY: number) => {
-    const card = layout.value.find((item) => item.account.id === id);
+    const startIndex = order.value.indexOf(id);
 
-    if (!card) {
-        return;
-    }
-
-    unflip();
-    suppressClick = true;
-    drag.value = {
-        id,
-        startY: clientY,
-        startIndex: order.value.indexOf(id),
-        startTop: card.top,
-        top: card.top,
-        startOrder: order.value.join(),
-    };
-    window.addEventListener('pointermove', onMove);
+    drag.value = { id, startY: clientY, startIndex, top: startIndex * STRIP, startOrder: order.value.join() };
+    window.addEventListener('pointermove', onDragMove);
     window.addEventListener('pointerup', endDrag);
     window.addEventListener('pointercancel', endDrag);
 };
 
-const onPressStart = (id: number, event: PointerEvent) => {
-    if (flippedId.value === id || event.button !== 0) {
+let swipeStart: { x: number; y: number } | null = null;
+let swiped = false;
+
+const stopSwipe = () => {
+    swipeStart = null;
+    window.removeEventListener('pointerup', endSwipe);
+    window.removeEventListener('pointercancel', stopSwipe);
+};
+
+const endSwipe = (event: PointerEvent) => {
+    if (!swipeStart) {
         return;
     }
 
-    pressOrigin = { x: event.clientX, y: event.clientY };
-    cancelPress();
-    pressTimer = window.setTimeout(() => startDrag(id, pressOrigin.y), LONG_PRESS_MS);
+    const dx = event.clientX - swipeStart.x;
+    const dy = event.clientY - swipeStart.y;
+    stopSwipe();
+
+    if (Math.abs(dy) > CYCLE_DISTANCE && Math.abs(dy) > Math.abs(dx)) {
+        // A flipped card keeps its place while its form is in use.
+        if (flippedId.value === null) {
+            swiped = true;
+            cycle(dy < 0 ? 1 : -1);
+        }
+    } else if (Math.abs(dx) > FLIP_DISTANCE && Math.abs(dx) > Math.abs(dy)) {
+        swiped = true;
+        toggleFlip();
+    }
+
+    // Only the click that ends this gesture is ignored; later key presses are not.
+    window.setTimeout(() => (swiped = false), 0);
 };
 
-const onPressMove = (event: PointerEvent) => {
-    // Moving before the long press fires means the user is scrolling.
-    if (Math.hypot(event.clientX - pressOrigin.x, event.clientY - pressOrigin.y) > 8) {
-        cancelPress();
+const startSwipe = (event: PointerEvent) => {
+    swiped = false;
+    stopSwipe();
+
+    // Dragging inside the form on the back must not turn the card over.
+    const onControl = flippedId.value !== null
+        && (event.target as Element).closest('input, button, [data-no-swipe]');
+
+    if (props.reordering || onControl || event.button !== 0) {
+        return;
     }
+
+    swipeStart = { x: event.clientX, y: event.clientY };
+    window.addEventListener('pointerup', endSwipe);
+    window.addEventListener('pointercancel', stopSwipe);
 };
 
 const onTap = (id: number) => {
-    if (suppressClick) {
+    if (swiped || props.reordering) {
         return;
     }
 
-    if (props.activeId === id) {
-        flippedId.value = id;
+    if (ordered.value[frontIndex.value]?.id === id) {
+        toggleFlip();
     } else {
         emit('select', id);
     }
 };
 
+// Swiping the stack cycles cards, so the page must not scroll with the same finger.
+const touchClass = computed(() => {
+    if (props.reordering) {
+        return '';
+    }
+
+    return flippedId.value === null && ordered.value.length > 1 ? 'touch-none' : 'touch-pan-y';
+});
+
 const deck = ref<HTMLElement | null>(null);
 
-// Must be non-passive so the page stays still while a card is being dragged.
+// The back is taller than the front, so keep its save button clear of the bottom bar.
+watch(flippedId, (id) => {
+    if (id !== null) {
+        window.setTimeout(
+            () =>
+                deck.value
+                    ?.querySelector(`[data-card="${id}"]`)
+                    ?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }),
+            320,
+        );
+    }
+});
+
 const holdScroll = (event: TouchEvent) => {
     if (drag.value) {
         event.preventDefault();
@@ -205,7 +249,7 @@ const holdScroll = (event: TouchEvent) => {
 onMounted(() => deck.value?.addEventListener('touchmove', holdScroll, { passive: false }));
 
 onBeforeUnmount(() => {
-    cancelPress();
+    stopSwipe();
     endDrag();
     deck.value?.removeEventListener('touchmove', holdScroll);
 });
@@ -215,16 +259,20 @@ onBeforeUnmount(() => {
     <div
         ref="deck"
         class="relative select-none transition-[height] duration-300"
+        :class="touchClass"
         :style="{ height: `${height}px` }"
+        @pointerdown="startSwipe"
         @contextmenu.prevent
+        @dragstart.prevent
     >
         <div
             v-for="card in layout"
             :key="card.account.id"
-            class="absolute inset-x-0 rounded-[24px] shadow-[0_-4px_18px_rgba(9,9,11,0.28)]"
+            :data-card="card.account.id"
+            class="absolute inset-x-0 scroll-mb-28 scroll-mt-12 rounded-[24px] shadow-[0_-4px_18px_rgba(9,9,11,0.28)]"
             :class="[
-                card.dragged ? 'scale-[1.03]' : 'transition-[top,height] duration-300',
-                card.active ? '' : 'cursor-pointer',
+                card.dragged ? 'scale-[1.03]' : 'transition-[top,height] duration-300 ease-out',
+                card.front || reordering ? '' : 'cursor-pointer',
             ]"
             :style="{ top: `${card.top}px`, height: `${card.height}px`, zIndex: card.z, perspective: '1200px' }"
         >
@@ -236,17 +284,16 @@ onBeforeUnmount(() => {
                     class="backface-hidden absolute inset-0"
                     :class="flippedId === card.account.id ? 'pointer-events-none' : ''"
                     v-bind="{ inert: flippedId === card.account.id ? true : undefined }"
-                    role="button"
-                    tabindex="0"
-                    :aria-label="card.active ? `Flip ${card.account.name} for quick actions` : `Select ${card.account.name}`"
+                    :role="reordering ? undefined : 'button'"
+                    :tabindex="reordering ? undefined : 0"
+                    :aria-label="reordering ? undefined : card.front ? `Flip ${card.account.name} for quick actions` : `Bring ${card.account.name} forward`"
                     @click="onTap(card.account.id)"
                     @keydown.enter.self="onTap(card.account.id)"
                     @keydown.space.self.prevent="onTap(card.account.id)"
-                    @pointerdown="onPressStart(card.account.id, $event)"
-                    @pointermove="onPressMove"
-                    @pointerup="cancelPress"
-                    @pointercancel="cancelPress"
-                    @pointerleave="cancelPress"
+                    @keydown.up.self.prevent="cycle(1)"
+                    @keydown.down.self.prevent="cycle(-1)"
+                    @keydown.left.self.prevent="toggleFlip"
+                    @keydown.right.self.prevent="toggleFlip"
                 >
                     <AccountCard
                         :account="card.account"
@@ -255,8 +302,9 @@ onBeforeUnmount(() => {
                     >
                         <template #handle>
                             <button
+                                v-if="reordering"
                                 type="button"
-                                class="-mr-2 flex h-10 w-8 shrink-0 cursor-grab touch-none items-center justify-center text-slate-300"
+                                class="-mr-2 flex h-10 w-10 shrink-0 cursor-grab touch-none items-center justify-center rounded-full bg-white/15 text-white"
                                 :aria-label="`Reorder ${card.account.name}. Drag, or use the arrow keys.`"
                                 @click.stop
                                 @pointerdown.stop.prevent="startDrag(card.account.id, $event.clientY)"
@@ -272,7 +320,7 @@ onBeforeUnmount(() => {
                     <CardBack
                         v-if="flippedId === card.account.id"
                         :account="card.account"
-                        :accounts="accounts"
+                        :accounts="allAccounts"
                         :categories="categories"
                         @done="unflip"
                     />

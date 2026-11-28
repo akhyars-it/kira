@@ -6,6 +6,7 @@ use App\Models\Account;
 use App\Models\Category;
 use App\Models\RecurringCommitment;
 use App\Models\User;
+use App\Services\CategoryCatalogService;
 use Illuminate\Database\Console\Seeds\WithoutModelEvents;
 use Illuminate\Database\Seeder;
 
@@ -23,8 +24,8 @@ class DatabaseSeeder extends Seeder
             'email' => 'akira@kira.local',
         ]);
 
-        $maybank = Account::create([
-            'name' => 'Maybank MAE',
+        // The migrations already seed these on a fresh database.
+        $maybank = Account::firstOrCreate(['name' => 'Maybank MAE'], [
             'type' => 'bank',
             'balance_sen' => 250000, // RM 2,500.00
             'color' => '#FFC107',
@@ -32,8 +33,7 @@ class DatabaseSeeder extends Seeder
             'card_theme' => 'obsidian',
         ]);
 
-        $tng = Account::create([
-            'name' => 'TNG eWallet',
+        $tng = Account::firstOrCreate(['name' => 'TNG eWallet'], [
             'type' => 'ewallet',
             'balance_sen' => 8500, // RM 85.00
             'color' => '#0066B3',
@@ -41,56 +41,13 @@ class DatabaseSeeder extends Seeder
             'card_theme' => 'midnight',
         ]);
 
-        Account::create([
-            'name' => 'Cash',
-            'type' => 'cash',
-            'balance_sen' => 20000, // RM 200.00
-            'color' => '#0f172a',
-            'institution' => 'cash',
-            'card_theme' => 'emerald',
-        ]);
+        app(CategoryCatalogService::class)->sync();
 
-        Category::create([
-            'name' => 'Food & Dining',
-            'kind' => 'expense',
-            'bucket' => 'needs',
-            'icon' => 'utensils',
-        ]);
-
-        Category::create([
-            'name' => 'Transport',
-            'kind' => 'expense',
-            'bucket' => 'needs',
-            'icon' => 'car',
-        ]);
-
-        $bills = Category::create([
-            'name' => 'Bills & Utilities',
-            'kind' => 'expense',
-            'bucket' => 'needs',
-            'icon' => 'zap',
-        ]);
-
-        $shopping = Category::create([
-            'name' => 'Shopping',
-            'kind' => 'expense',
-            'bucket' => 'wants',
-            'icon' => 'shopping-bag',
-        ]);
-
-        $personalCare = Category::create([
-            'name' => 'Personal Care',
-            'kind' => 'expense',
-            'bucket' => 'wants',
-            'icon' => 'heart',
-        ]);
-
-        Category::create([
-            'name' => 'Salary',
-            'kind' => 'income',
-            'bucket' => 'savings',
-            'icon' => 'wallet',
-        ]);
+        $category = fn (string $name) => Category::where('name', $name)->where('kind', 'expense')->sole();
+        $bills = $category('Bills & Utilities');
+        $subscriptions = $category('Subscription');
+        $health = $category('Health');
+        $shopping = $category('Shopping');
 
         RecurringCommitment::create([
             'title' => 'TikTok PayLater',
@@ -122,7 +79,7 @@ class DatabaseSeeder extends Seeder
             'title' => 'Netflix',
             'kind' => 'subscription',
             'account_id' => $maybank->id,
-            'category_id' => $shopping->id,
+            'category_id' => $subscriptions->id,
             'amount_sen' => 2690, // RM 26.90
             'due_day' => 20,
             'total_installments' => null,
@@ -134,7 +91,7 @@ class DatabaseSeeder extends Seeder
             'title' => 'Gym Membership',
             'kind' => 'subscription',
             'account_id' => $maybank->id,
-            'category_id' => $personalCare->id,
+            'category_id' => $health->id,
             'amount_sen' => 15000, // RM 150.00
             'due_day' => 1,
             'total_installments' => null,

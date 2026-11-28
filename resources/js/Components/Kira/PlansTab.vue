@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import type { BudgetItem, Category, Commitment, Iou, PlanFilter, SavingsGoal, SheetState } from '@/types/kira';
 import { router } from '@inertiajs/vue3';
-import { Trash2 } from 'lucide-vue-next';
+import { LayoutGrid, Trash2 } from 'lucide-vue-next';
 import { computed, ref } from 'vue';
 import { billingCycles, commitmentKinds, goalIcons } from './catalog';
+import CategoryIcon from './CategoryIcon.vue';
 import CommitmentRow from './CommitmentRow.vue';
 import { formatRM, shortDate } from './format';
 import PillGroup from './PillGroup.vue';
@@ -40,6 +41,7 @@ const budgetRows = computed(() =>
         .sort((a, b) => (a.category_id ?? 0) - (b.category_id ?? 0))
         .map((budget) => ({
             ...budget,
+            category: props.categories.find((c) => c.id === budget.category_id),
             name: budget.category_id === null
                 ? 'All spending'
                 : (props.categories.find((c) => c.id === budget.category_id)?.name ?? 'Category'),
@@ -118,16 +120,20 @@ const removeIou = (iou: Iou) => {
                 v-for="row in budgetRows"
                 :key="row.id"
                 type="button"
-                class="block w-full space-y-1.5 py-3 text-left"
+                class="flex w-full items-center gap-3 py-3 text-left"
                 @click="emit('open', { name: 'budget', categoryId: row.category_id })"
             >
+                <CategoryIcon v-if="row.category" :icon="row.category.icon" :name="row.category.name" />
+                <span v-else class="squircle bg-[#F4F4F5]"><LayoutGrid class="h-5 w-5" /></span>
+                <span class="min-w-0 flex-1 space-y-1.5">
                 <span class="flex justify-between gap-3">
                     <span class="truncate text-sm font-semibold">{{ row.name }}</span>
                     <span class="shrink-0 text-xs tabular-nums text-slate-600">
                         {{ formatRM(row.spent) }} / {{ formatRM(row.limit_sen) }}
                     </span>
                 </span>
-                <ProgressBar :value="row.spent" :max="row.limit_sen" :label="`${row.name} budget used`" warn />
+                    <ProgressBar :value="row.spent" :max="row.limit_sen" :label="`${row.name} budget used`" warn />
+                </span>
             </button>
         </PlanCard>
 

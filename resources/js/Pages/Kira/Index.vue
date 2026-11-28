@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { captureStatus, refreshCaptureStatus } from '@/Components/Kira/actions';
 import BottomNav from '@/Components/Kira/BottomNav.vue';
+import HealthScoreScreen from '@/Components/Kira/HealthScoreScreen.vue';
 import HomeTab from '@/Components/Kira/HomeTab.vue';
 import { defaultFilters } from '@/Components/Kira/ledger';
 import LedgerTab from '@/Components/Kira/LedgerTab.vue';
@@ -31,6 +32,7 @@ import type {
     BudgetItem,
     Category,
     Commitment,
+    HealthScore,
     ImportBatchItem,
     Iou,
     LedgerFilters,
@@ -49,6 +51,9 @@ const props = defineProps<{
     accountMonthStats: Record<string, MonthStats>;
     accountAllTimeStats: Record<string, MonthStats>;
     categories: Category[];
+    availableFundsSen: number;
+    savingsTotalSen: number;
+    healthScore: HealthScore;
     commitments: Commitment[];
     goals: SavingsGoal[];
     ious: Iou[];
@@ -121,6 +126,7 @@ const planFilter = ref<PlanFilter>('all');
 const selectedAccountId = ref<number | null>(props.accounts[0]?.id ?? null);
 const sheet = ref<SheetState | null>(null);
 const showReports = ref(false);
+const showHealth = ref(false);
 
 // An archived account must not linger as the active filter.
 watch(
@@ -247,9 +253,12 @@ onUnmounted(() => {
                 :is-native-android="isNativeAndroid"
                 :accounts="accounts"
                 :categories="categories"
+                :available-funds-sen="availableFundsSen"
+                :savings-total-sen="savingsTotalSen"
                 :account-month-stats="accountMonthStats"
                 :transactions="transactions"
                 @manage="openSheet({ name: 'accounts' })"
+                @add-account="openSheet({ name: 'account', accountId: null, group: $event, fromHome: true })"
                 @capture="openSheet({ name: 'capture' })"
                 @analytics="showReports = true"
                 @plans="showPlans"
@@ -285,6 +294,7 @@ onUnmounted(() => {
                 :is-native-android="isNativeAndroid"
                 @accounts="openSheet({ name: 'accounts' })"
                 @analytics="showReports = true"
+                @health="showHealth = true"
                 @capture="openSheet({ name: 'capture' })"
                 @csv="openSheet({ name: 'csv' })"
                 @backup="openSheet({ name: 'backup' })"
@@ -303,8 +313,11 @@ onUnmounted(() => {
             :account-all-time-stats="accountAllTimeStats"
             :transactions="transactions"
             :ledger-limit="ledgerLimit"
+            :health-score="healthScore.score"
+            @health="showHealth = true"
             @close="showReports = false"
         />
+        <HealthScoreScreen v-if="showHealth" :health="healthScore" @close="showHealth = false" />
 
         <QuickActionsSheet v-if="sheet?.name === 'quick'" @close="closeSheet" @open="openSheet" />
         <TransactionScreen
@@ -361,14 +374,20 @@ onUnmounted(() => {
         <AccountsSheet
             v-else-if="sheet?.name === 'accounts'"
             :accounts="accounts"
+            :categories="categories"
+            :account-month-stats="accountMonthStats"
+            :available-funds-sen="availableFundsSen"
+            :savings-total-sen="savingsTotalSen"
             @close="closeSheet"
             @edit="openSheet({ name: 'account', accountId: $event })"
+            @add="openSheet({ name: 'account', accountId: null, group: $event })"
         />
         <AccountFormSheet
             v-else-if="sheet?.name === 'account'"
             :account="editingAccount"
             :accounts="accounts"
-            @close="openSheet({ name: 'accounts' })"
+            :initial-group="sheet.group"
+            @close="sheet.fromHome ? closeSheet() : openSheet({ name: 'accounts' })"
         />
         <AutoCaptureSheet
             v-else-if="sheet?.name === 'capture'"

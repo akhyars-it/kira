@@ -37,7 +37,7 @@ useBackLayer(
             <ul class="overflow-y-auto">
                 <li v-if="anyLabel">
                     <button type="button" class="flex w-full items-center gap-3 rounded-2xl px-3 py-2.5 text-left" @click="emit('select', null)">
-                        <span class="squircle h-9 w-9"><LayoutGrid class="h-4 w-4" /></span>
+                        <span class="squircle h-9 w-9 bg-[#F4F4F5]"><LayoutGrid class="h-4 w-4" /></span>
                         <span class="flex-1 text-sm font-semibold">{{ anyLabel }}</span>
                         <Check v-if="selected === null" class="h-5 w-5" />
                     </button>
@@ -50,9 +50,7 @@ useBackLayer(
                         :aria-pressed="selected === category.id"
                         @click="emit('select', category.id)"
                     >
-                        <span class="squircle h-9 w-9">
-                            <CategoryIcon :icon="category.icon" class="h-4 w-4" />
-                        </span>
+                        <CategoryIcon :icon="category.icon" :name="category.name" size="sm" />
                         <span class="flex-1 text-sm font-semibold">{{ category.name }}</span>
                         <Check v-if="selected === category.id" class="h-5 w-5" />
                     </button>

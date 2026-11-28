@@ -11,12 +11,27 @@ class Account extends Model
 
     public const INSTITUTIONS = [
         'mae', 'maybank', 'tng', 'bank_islam', 'cimb', 'public_bank', 'rhb', 'hlb', 'gxbank',
-        'boost', 'grabpay', 'kwsp', 'asb', 'tabung_haji', 'cash', 'credit', 'other',
+        'boost', 'grabpay', 'kwsp', 'asb', 'tabung_haji', 'versa', 'sspn', 'cash', 'credit', 'other',
     ];
+
+    public const GROUPS = ['spending', 'savings'];
+
+    public const SAVINGS_INSTITUTIONS = ['asb', 'kwsp', 'versa', 'tabung_haji', 'sspn'];
 
     public const CARD_THEMES = ['obsidian', 'rose_gold', 'glacier', 'midnight', 'emerald'];
 
     protected $guarded = [];
+
+    /**
+     * Where an account belongs when nobody has said: excluded money and savings products
+     * are savings.
+     */
+    public static function groupFor(?string $institution, bool $countsTowardsAvailable): string
+    {
+        return ! $countsTowardsAvailable || in_array($institution, self::SAVINGS_INSTITUTIONS, true)
+            ? 'savings'
+            : 'spending';
+    }
 
     protected function casts(): array
     {

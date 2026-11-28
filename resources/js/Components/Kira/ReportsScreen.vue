@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { Account, MonthStats, TransactionItem } from '@/types/kira';
-import { ChevronLeft, ChevronRight } from 'lucide-vue-next';
+import { ChevronLeft, ChevronRight, HeartPulse } from 'lucide-vue-next';
 import { computed, ref, watch } from 'vue';
 import {
     cumulativeExpense,
@@ -25,9 +25,10 @@ const props = defineProps<{
     accountAllTimeStats: Record<string, MonthStats>;
     transactions: TransactionItem[];
     ledgerLimit: number;
+    healthScore: number;
 }>();
 
-const emit = defineEmits<{ close: [] }>();
+const emit = defineEmits<{ close: []; health: [] }>();
 
 const periods: Array<{ value: Period; label: string }> = [
     { value: 'week', label: 'Week' },
@@ -168,6 +169,12 @@ const truncated = computed(() => {
 
 <template>
     <FullScreen title="Analytics" @close="emit('close')">
+        <button type="button" class="pill mx-auto flex" @click="emit('health')">
+            <HeartPulse class="h-4 w-4" />
+            Health Score: {{ healthScore }}/100
+            <ChevronRight class="h-4 w-4" />
+        </button>
+
         <PillGroup v-model="period" :options="periods" segmented />
 
         <div class="flex items-center justify-between">
@@ -283,7 +290,7 @@ const truncated = computed(() => {
             <h3 class="section-label">Expenses by category</h3>
             <p v-if="!byCategory.length" class="text-sm text-slate-600">No spending in this period.</p>
             <div v-for="row in byCategory" :key="row.key" class="flex items-center gap-3">
-                <span class="squircle h-9 w-9"><CategoryIcon :icon="row.icon" class="h-4 w-4" /></span>
+                <CategoryIcon :icon="row.icon" :name="row.key" size="sm" />
                 <div class="min-w-0 flex-1 space-y-1.5">
                     <p class="flex justify-between gap-3 text-sm">
                         <span class="truncate font-semibold">{{ row.key }} · {{ share(row.total) }}%</span>

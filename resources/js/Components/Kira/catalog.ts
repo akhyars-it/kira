@@ -1,5 +1,6 @@
 import type {
     Account,
+    AccountGroup,
     BillingCycle,
     CardTheme,
     CommitmentKind,
@@ -24,8 +25,6 @@ import {
     Shield,
     ShoppingBag,
     Smartphone,
-    Tag,
-    Utensils,
     Wallet,
     Zap,
 } from 'lucide-vue-next';
@@ -47,10 +46,30 @@ export const institutions: Record<Institution, { label: string; glow: string }> 
         kwsp: { label: 'KWSP', glow: '#1D4ED8' },
         asb: { label: 'ASB', glow: '#2563EB' },
         tabung_haji: { label: 'Tabung Haji', glow: '#059669' },
+        versa: { label: 'Versa', glow: '#0D9488' },
+        sspn: { label: 'SSPN', glow: '#1D4ED8' },
         cash: { label: 'Cash', glow: '#10B981' },
         credit: { label: 'Credit Card', glow: '#64748B' },
         other: { label: 'Other', glow: '#64748B' },
     };
+
+/** Institutions offered for each account group. "Other" doubles as "Other Savings". */
+export const groupInstitutions: Record<AccountGroup, Institution[]> = {
+    spending: [
+        'mae',
+        'tng',
+        'bank_islam',
+        'cimb',
+        'public_bank',
+        'rhb',
+        'hlb',
+        'gxbank',
+        'boost',
+        'grabpay',
+        'other',
+    ],
+    savings: ['asb', 'kwsp', 'versa', 'tabung_haji', 'sspn', 'other'],
+};
 
 export const institutionOf = (
     account: Pick<Account, 'institution' | 'type'>,
@@ -136,16 +155,6 @@ export const sourceLabels: Record<TransactionSource, string> = {
     csv_import: 'CSV',
     pdf_import: 'PDF',
     notification_parser: 'Auto',
-};
-
-export const categoryIcons: Record<string, Component> = {
-    utensils: Utensils,
-    car: Car,
-    zap: Zap,
-    'shopping-bag': ShoppingBag,
-    heart: Heart,
-    wallet: Wallet,
-    tag: Tag,
 };
 
 export const goalIcons: Record<string, Component> = {

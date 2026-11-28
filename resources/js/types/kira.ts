@@ -15,9 +15,13 @@ export type Institution =
     | 'kwsp'
     | 'asb'
     | 'tabung_haji'
+    | 'versa'
+    | 'sspn'
     | 'cash'
     | 'credit'
     | 'other';
+
+export type AccountGroup = 'spending' | 'savings';
 
 export type CardTheme =
     | 'obsidian'
@@ -36,6 +40,7 @@ export interface Account {
     balance_sen: number;
     credit_limit_sen: number | null;
     count_in_available_funds: boolean;
+    account_group: AccountGroup;
     sort_order: number;
     transactions_count: number;
     incoming_transfers_count: number;
@@ -47,6 +52,22 @@ export interface Category {
     kind: 'expense' | 'income';
     bucket: 'needs' | 'wants' | 'savings';
     icon: string;
+    sort_order: number;
+}
+
+export interface HealthPillar {
+    key: 'cushion' | 'cashflow' | 'budgets' | 'debt' | 'punctuality';
+    label: string;
+    points: number;
+    max: number;
+    figures: Record<string, number | string | string[] | null>;
+}
+
+export interface HealthScore {
+    score: number;
+    rating: 'Strong' | 'Steady' | 'Needs Attention';
+    has_history: boolean;
+    pillars: HealthPillar[];
 }
 
 export type CommitmentKind =
@@ -206,6 +227,11 @@ export type SheetState =
     | { name: 'iou' }
     | { name: 'iou-settle'; iouId: number }
     | { name: 'accounts' }
-    | { name: 'account'; accountId: number | null }
+    | {
+          name: 'account';
+          accountId: number | null;
+          group?: AccountGroup;
+          fromHome?: boolean;
+      }
     | { name: 'capture' }
     | { name: 'backup' };

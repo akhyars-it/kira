@@ -130,10 +130,20 @@ const remove = () => {
                         :aria-pressed="form.category_id === option.id"
                         @click="form.category_id = option.id"
                     >
-                        <span class="squircle h-11 w-11" :class="form.category_id === option.id ? 'bg-ink text-white' : ''">
-                            <LayoutGrid v-if="option.id === null" class="h-5 w-5" />
-                            <CategoryIcon v-else :icon="option.icon" class="h-5 w-5" />
+                        <span
+                            v-if="option.id === null"
+                            class="squircle h-11 w-11"
+                            :class="form.category_id === null ? 'bg-ink text-white' : 'bg-[#F4F4F5]'"
+                        >
+                            <LayoutGrid class="h-5 w-5" />
                         </span>
+                        <CategoryIcon
+                            v-else
+                            :icon="option.icon"
+                            :name="option.name"
+                            :active="form.category_id === option.id"
+                            size="lg"
+                        />
                         <span class="text-center leading-tight">{{ option.name }}</span>
                     </button>
                 </div>

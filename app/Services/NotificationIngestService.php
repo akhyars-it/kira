@@ -39,6 +39,7 @@ class NotificationIngestService
         $account = $this->resolveAccount($parsed['suggested_account'] ?? null, $package);
         $category = Category::query()
             ->where('kind', $parsed['type'] === 'income' ? 'income' : 'expense')
+            ->orderBy('sort_order')
             ->orderBy('id')
             ->first()
             ?? Category::query()->orderBy('id')->first();

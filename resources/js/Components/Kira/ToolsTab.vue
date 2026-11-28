@@ -5,6 +5,7 @@ import {
     DatabaseBackup,
     FileSpreadsheet,
     HardDriveDownload,
+    HeartPulse,
     WalletCards,
 } from 'lucide-vue-next';
 import { showToast } from './toast';
@@ -14,6 +15,7 @@ const props = defineProps<{ isNativeAndroid: boolean }>();
 const emit = defineEmits<{
     accounts: [];
     analytics: [];
+    health: [];
     capture: [];
     csv: [];
     backup: [];
@@ -33,6 +35,7 @@ const exportSqlite = () => {
 const tiles = [
     { label: 'Accounts & Cards', icon: WalletCards, run: () => emit('accounts') },
     { label: 'Analytics & Reports', icon: ChartColumn, run: () => emit('analytics') },
+    { label: 'Health Score', icon: HeartPulse, run: () => emit('health') },
     { label: 'Auto-Capture (Android)', icon: BellRing, run: () => emit('capture') },
     { label: 'CSV Import', icon: FileSpreadsheet, run: () => emit('csv') },
     { label: 'JSON Backup & Restore', icon: DatabaseBackup, run: () => emit('backup') },

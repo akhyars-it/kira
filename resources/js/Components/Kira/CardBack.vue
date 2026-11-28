@@ -72,7 +72,7 @@ const background = computed(() => {
 
 <template>
     <form
-        class="flex h-full w-full flex-col gap-2.5 overflow-y-auto rounded-[24px] border border-white/10 p-4 text-white"
+        class="flex h-full w-full touch-pan-y flex-col gap-2.5 overflow-y-auto rounded-[24px] border border-white/10 p-4 text-white"
         :style="{ background }"
         novalidate
         @submit.prevent="submit"
@@ -88,8 +88,8 @@ const background = computed(() => {
         <div class="grid grid-cols-2 gap-1 rounded-full bg-white/10 p-1">
             <button
                 v-for="tab in [
-                    { id: 'expense' as const, label: 'Add Expense', icon: Plus },
-                    { id: 'transfer' as const, label: 'Transfer', icon: ArrowLeftRight },
+                    { id: 'expense' as const, label: 'Quick Expense', icon: Plus },
+                    { id: 'transfer' as const, label: 'Transfer to Account', icon: ArrowLeftRight },
                 ]"
                 :key="tab.id"
                 type="button"
@@ -123,7 +123,7 @@ const background = computed(() => {
             class="w-full rounded-2xl border-0 bg-white/10 px-3 py-2 text-sm placeholder:text-slate-300 focus:ring-2 focus:ring-white"
         />
 
-        <div class="no-scrollbar flex shrink-0 gap-2 overflow-x-auto">
+        <div class="no-scrollbar flex shrink-0 gap-2 overflow-x-auto" data-no-swipe>
             <template v-if="mode === 'expense'">
                 <button
                     v-for="category in expenseCategories"
@@ -134,7 +134,7 @@ const background = computed(() => {
                     :aria-pressed="form.category_id === category.id"
                     @click="form.category_id = category.id"
                 >
-                    <CategoryIcon :icon="category.icon" class="h-3.5 w-3.5" />
+                    <CategoryIcon :icon="category.icon" :name="category.name" bare class="h-3.5 w-3.5" />
                     {{ category.name }}
                 </button>
             </template>
@@ -162,7 +162,7 @@ const background = computed(() => {
             class="mt-auto min-h-[42px] shrink-0 rounded-full bg-white text-sm font-bold text-ink disabled:opacity-50"
             :disabled="form.processing || (mode === 'transfer' && !targets.length)"
         >
-            {{ form.processing ? 'Saving…' : mode === 'expense' ? 'Save expense' : 'Transfer now' }}
+            {{ form.processing ? 'Saving…' : mode === 'expense' ? 'Save expense' : 'Transfer to Another Account' }}
         </button>
     </form>
 </template>

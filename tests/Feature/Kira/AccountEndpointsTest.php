@@ -11,8 +11,7 @@ class AccountEndpointsTest extends KiraTestCase
     {
         $this->assertSame('mae', $this->account('Maybank MAE')->institution);
         $this->assertSame('tng', $this->account('TNG eWallet')->institution);
-        $this->assertSame('cash', $this->account('Cash')->institution);
-        $this->assertTrue($this->account('Cash')->count_in_available_funds);
+        $this->assertSame('spending', $this->account('TNG eWallet')->account_group);
     }
 
     public function test_dashboard_exposes_card_fields_month_stats_and_transfer_destination(): void

@@ -15,6 +15,8 @@ class UpgradeMigrationTest extends TestCase
 {
     private const UPGRADE = '2026_11_29_000001_upgrade_kira_belanje_complete';
 
+    private const SYNC = '2026_11_29_000003_sync_belanje_categories_and_account_groups';
+
     private string $database;
 
     protected function setUp(): void
@@ -63,7 +65,7 @@ class UpgradeMigrationTest extends TestCase
         $this->assertSame('utility_bill', DB::table('recurring_commitments')->sole()->kind);
         $this->assertSame(3, DB::table('budgets')->sole()->category_id);
         $this->assertSame(
-            ['mae/obsidian', 'tng/midnight', 'cash/emerald'],
+            ['mae/obsidian', 'tng/midnight'],
             DB::table('accounts')->orderBy('id')->get()
                 ->map(fn ($account) => "{$account->institution}/{$account->card_theme}")->all(),
         );
@@ -103,11 +105,51 @@ class UpgradeMigrationTest extends TestCase
         $this->assertSame([], DB::select('PRAGMA foreign_key_check'));
     }
 
+    public function test_category_sync_removes_cash_only_when_it_has_no_history_and_groups_accounts(): void
+    {
+        foreach (glob(database_path('migrations/*.php')) as $path) {
+            if (basename($path, '.php') < self::SYNC) {
+                Artisan::call('migrate', ['--path' => $path, '--realpath' => true, '--force' => true]);
+            }
+        }
+
+        $account = fn (string $name, string $institution, bool $counts = true) => DB::table('accounts')->insertGetId([
+            'name' => $name, 'type' => 'cash', 'institution' => $institution, 'count_in_available_funds' => $counts,
+        ]);
+        $unused = $account('Cash', 'cash');
+        $used = $account('Wallet', 'cash');
+        $receiver = $account('Jar', 'cash');
+        $asb = $account('ASB', 'asb');
+        $excluded = $account('Rainy day', 'other', false);
+        DB::table('transactions')->insert([
+            'type' => 'transfer', 'account_id' => $used, 'to_account_id' => $receiver, 'amount_sen' => 100,
+            'merchant_or_note' => 'Move', 'transacted_on' => '2026-11-05',
+        ]);
+
+        Artisan::call('migrate', ['--force' => true]);
+
+        $this->assertNull(DB::table('accounts')->find($unused));
+        $this->assertNotNull(DB::table('accounts')->find($used));
+        $this->assertNotNull(DB::table('accounts')->find($receiver));
+        $this->assertSame('savings', DB::table('accounts')->find($asb)->account_group);
+        $this->assertSame(0, DB::table('accounts')->find($asb)->count_in_available_funds);
+        $this->assertSame('savings', DB::table('accounts')->find($excluded)->account_group);
+        $this->assertSame('spending', DB::table('accounts')->where('name', 'Maybank MAE')->value('account_group'));
+        $this->assertSame(18, DB::table('categories')->count());
+    }
+
+    public function test_a_fresh_install_starts_without_a_cash_account(): void
+    {
+        Artisan::call('migrate', ['--force' => true]);
+
+        $this->assertSame(['Maybank MAE', 'TNG eWallet'], DB::table('accounts')->orderBy('id')->pluck('name')->all());
+    }
+
     public function test_the_upgrade_can_be_rolled_back_and_applied_again(): void
     {
         Artisan::call('migrate', ['--force' => true]);
 
-        Artisan::call('migrate:rollback', ['--step' => 2, '--force' => true]);
+        Artisan::call('migrate:rollback', ['--step' => 3, '--force' => true]);
         $exitCode = Artisan::call('migrate', ['--force' => true]);
 
         $this->assertSame(0, $exitCode);

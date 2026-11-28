@@ -11,11 +11,19 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
 /**
- * Shared setup. The Kira migrations seed three accounts and six categories.
+ * Shared setup. The migrations seed two accounts and the category list; a cash account
+ * is added as a third for tests that need somewhere to move money.
  */
 abstract class KiraTestCase extends TestCase
 {
     use RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        Account::create(['name' => 'Cash', 'type' => 'cash', 'institution' => 'cash', 'balance_sen' => 20000]);
+    }
 
     protected function account(string $name): Account
     {

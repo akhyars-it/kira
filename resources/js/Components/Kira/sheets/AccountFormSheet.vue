@@ -1,26 +1,35 @@
 <script setup lang="ts">
-import type { Account, AccountType, CardTheme, Institution } from '@/types/kira';
+import type { Account, AccountGroup, AccountType, CardTheme, Institution } from '@/types/kira';
 import { router, useForm } from '@inertiajs/vue3';
 import { computed, ref, watch } from 'vue';
 import AccountCard from '../AccountCard.vue';
 import AccountPills from '../AccountPills.vue';
-import { cardThemes, institutionOf, institutions } from '../catalog';
+import { cardThemes, groupInstitutions, institutionOf, institutions } from '../catalog';
 import { optionalSen, parseSen, senToInput } from '../format';
 import FullScreen from '../FullScreen.vue';
 import InstitutionLogo from '../InstitutionLogo.vue';
 import PillGroup from '../PillGroup.vue';
 
-const props = defineProps<{ account: Account | null; accounts: Account[] }>();
+const props = defineProps<{
+    account: Account | null;
+    accounts: Account[];
+    initialGroup?: AccountGroup;
+}>();
 
 const emit = defineEmits<{ close: [] }>();
 
 const existing = props.account;
 
+const groups: Array<{ value: AccountGroup; label: string }> = [
+    { value: 'spending', label: 'Spending' },
+    { value: 'savings', label: 'Savings' },
+];
+
+// Cash is no longer offered; an existing cash account keeps its type until one is picked.
 const types: Array<{ value: AccountType; label: string }> = [
     { value: 'bank', label: 'Bank' },
-    { value: 'ewallet', label: 'E-wallet' },
-    { value: 'cash', label: 'Cash' },
-    { value: 'credit', label: 'Credit' },
+    { value: 'ewallet', label: 'E-Wallet' },
+    { value: 'credit', label: 'Credit Card / PayLater' },
 ];
 
 const fundingModes = [
@@ -28,29 +37,48 @@ const fundingModes = [
     { value: 'split_transfer' as const, label: 'Split from another account' },
 ];
 
+const startingGroup: AccountGroup = existing?.account_group ?? props.initialGroup ?? 'spending';
+
 const form = useForm({
+    account_group: startingGroup,
     name: existing?.name ?? '',
     type: (existing?.type ?? 'bank') as AccountType,
-    institution: (existing ? institutionOf(existing) : 'other') as Institution,
+    institution: (existing
+        ? institutionOf(existing)
+        : startingGroup === 'savings'
+          ? 'asb'
+          : 'mae') as Institution,
     card_theme: (existing?.card_theme ?? 'obsidian') as CardTheme,
     credit_limit_rm: senToInput(existing?.credit_limit_sen ?? null),
     opening_rm: '0.00',
     funding_mode: 'new_money' as 'new_money' | 'split_transfer',
     source_account_id: props.accounts[0]?.id ?? null,
-    count_in_available_funds: existing?.count_in_available_funds ?? true,
+    count_in_available_funds:
+        startingGroup === 'spending' && (existing?.count_in_available_funds ?? true),
 });
 
-// Credit and savings products default to being left out of available funds.
-if (!existing) {
-    watch(
-        () => [form.type, form.institution],
-        () => {
-            form.count_in_available_funds =
-                form.type !== 'credit' &&
-                !['asb', 'kwsp', 'tabung_haji'].includes(form.institution);
-        },
-    );
-}
+watch(
+    () => form.account_group,
+    (group) => {
+        // Savings products are all held as bank-style accounts.
+        form.type = 'bank';
+        form.count_in_available_funds = group === 'spending';
+
+        if (!groupInstitutions[group].includes(form.institution)) {
+            form.institution = groupInstitutions[group][0];
+        }
+    },
+);
+
+const institutionChoices = computed(() =>
+    groupInstitutions[form.account_group].map((key) => ({
+        key,
+        label:
+            key === 'other' && form.account_group === 'savings'
+                ? 'Other Savings'
+                : institutions[key].label,
+    })),
+);
 
 const preview = computed(() => ({
     name: form.name,
@@ -61,6 +89,7 @@ const preview = computed(() => ({
     balance_sen: existing?.balance_sen ?? parseSen(form.opening_rm) ?? 0,
     credit_limit_sen: parseSen(form.credit_limit_rm),
     count_in_available_funds: form.count_in_available_funds,
+    account_group: form.account_group,
 }));
 
 const errors = computed(() => form.errors as Record<string, string>);
@@ -132,6 +161,8 @@ const remove = () => {
             <button type="button" class="btn-primary min-h-[36px] px-5" :disabled="form.processing" @click="submit">Save</button>
         </template>
 
+        <PillGroup v-model="form.account_group" :options="groups" segmented />
+
         <AccountCard :account="preview" />
 
         <form class="space-y-5" novalidate @submit.prevent="submit">
@@ -141,7 +172,7 @@ const remove = () => {
                 <span v-if="errors.name" class="field-error block">{{ errors.name }}</span>
             </label>
 
-            <PillGroup v-model="form.type" :options="types" label="Type" segmented />
+            <PillGroup v-if="form.account_group === 'spending'" v-model="form.type" :options="types" label="Type" wrap />
 
             <fieldset>
                 <legend class="section-label mb-2">Card theme</legend>
@@ -167,18 +198,18 @@ const remove = () => {
 
             <fieldset>
                 <legend class="section-label mb-2">Institution</legend>
-                <div class="grid grid-cols-4 gap-2">
+                <div class="flex flex-wrap gap-2">
                     <button
-                        v-for="(item, key) in institutions"
-                        :key="key"
+                        v-for="item in institutionChoices"
+                        :key="item.key"
                         type="button"
-                        class="flex flex-col items-center gap-1.5 rounded-2xl px-1 py-2.5 text-[10px] font-semibold"
-                        :class="form.institution === key ? 'bg-white ring-2 ring-ink' : 'bg-white/60'"
-                        :aria-pressed="form.institution === key"
-                        @click="form.institution = key"
+                        class="pill min-h-[44px] pl-2"
+                        :class="form.institution === item.key ? 'bg-ink text-white' : ''"
+                        :aria-pressed="form.institution === item.key"
+                        @click="form.institution = item.key"
                     >
-                        <InstitutionLogo :code="key" :size="36" />
-                        <span class="text-center leading-tight">{{ item.label }}</span>
+                        <InstitutionLogo :code="item.key" :size="28" />
+                        {{ item.label }}
                     </button>
                 </div>
                 <p v-if="errors.institution" class="field-error">{{ errors.institution }}</p>
@@ -207,13 +238,16 @@ const remove = () => {
                 />
             </template>
 
-            <label class="card flex items-center justify-between gap-4 p-4">
+            <label v-if="form.account_group === 'spending'" class="card flex items-center justify-between gap-4 p-4">
                 <span>
                     <span class="block text-sm font-semibold">Count in available funds</span>
-                    <span class="block text-xs text-slate-600">Turn off for savings and investments.</span>
+                    <span class="block text-xs text-slate-600">Turn off to leave this account out of the total.</span>
                 </span>
                 <input v-model="form.count_in_available_funds" type="checkbox" role="switch" class="h-6 w-6 rounded-md border-slate-400 text-ink focus:ring-ink" />
             </label>
+            <p v-else class="card p-4 text-sm font-semibold">
+                Tracked under Savings. Excluded from Available Funds.
+            </p>
         </form>
 
         <template v-if="account">

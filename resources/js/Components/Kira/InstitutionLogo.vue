@@ -115,6 +115,17 @@ const label = computed(() => key.value.replace(/_/g, ' '));
             <path d="M16 31v-6a4 4 0 0 1 8 0v6Z" fill="#047857" />
         </template>
 
+        <template v-else-if="key === 'versa'">
+            <rect width="40" height="40" rx="11" fill="#0D9488" />
+            <path d="M10 11h7l3 12 3-12h7l-7 19h-6Z" fill="#FFFFFF" />
+        </template>
+
+        <template v-else-if="key === 'sspn'">
+            <rect width="40" height="40" rx="11" fill="#1D4ED8" />
+            <path d="M20 7 33 13 20 19 7 13Z" fill="#FACC15" />
+            <text x="20" y="31" text-anchor="middle" font-size="10" font-weight="800" fill="#FFFFFF" font-family="system-ui, sans-serif">SSPN</text>
+        </template>
+
         <template v-else-if="key === 'cash'">
             <rect width="40" height="40" rx="11" fill="#059669" />
             <rect x="7" y="12" width="26" height="16" rx="3" fill="none" stroke="#FFFFFF" stroke-width="2.5" />

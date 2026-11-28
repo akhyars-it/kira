@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { Account, Category, MonthStats, TransactionItem } from '@/types/kira';
+import type { Account, AccountGroup, Category, MonthStats, TransactionItem } from '@/types/kira';
 import {
     ArrowLeftRight,
     BellRing,
@@ -8,11 +8,11 @@ import {
     ChartPie,
     Eye,
     EyeOff,
+    Plus,
 } from 'lucide-vue-next';
 import { computed, ref, watch } from 'vue';
 import { captureStatus } from './actions';
-import CardCarousel from './CardCarousel.vue';
-import CardDeck from './CardDeck.vue';
+import CardStack from './CardStack.vue';
 import { institutionOf } from './catalog';
 import { amountsHidden, formatRM } from './format';
 import InstitutionLogo from './InstitutionLogo.vue';
@@ -24,6 +24,8 @@ const props = defineProps<{
     isNativeAndroid: boolean;
     accounts: Account[];
     categories: Category[];
+    availableFundsSen: number;
+    savingsTotalSen: number;
     accountMonthStats: Record<string, MonthStats>;
     transactions: TransactionItem[];
 }>();
@@ -32,6 +34,7 @@ const selectedId = defineModel<number | null>('selectedId', { required: true });
 
 const emit = defineEmits<{
     manage: [];
+    addAccount: [group: AccountGroup];
     capture: [];
     analytics: [];
     plans: [group: 'all' | 'spend'];
@@ -40,17 +43,15 @@ const emit = defineEmits<{
     inspect: [transactionId: number];
 }>();
 
-type View = 'deck' | 'carousel' | 'list';
+type View = 'stack' | 'list';
 
 const VIEW_KEY = 'kira.home-view';
-const stored = localStorage.getItem(VIEW_KEY);
-const view = ref<View>(stored === 'carousel' || stored === 'list' ? stored : 'deck');
+const view = ref<View>(localStorage.getItem(VIEW_KEY) === 'list' ? 'list' : 'stack');
 
 watch(view, (value) => localStorage.setItem(VIEW_KEY, value));
 
 const views: Array<{ value: View; label: string }> = [
-    { value: 'deck', label: 'Stacked Deck' },
-    { value: 'carousel', label: 'Carousel' },
+    { value: 'stack', label: 'Stack' },
     { value: 'list', label: 'List' },
 ];
 
@@ -61,11 +62,13 @@ const selected = computed(
         null,
 );
 
-const sum = (accounts: Account[]) =>
-    accounts.reduce((total, account) => total + account.balance_sen, 0);
-
-const spending = computed(() => props.accounts.filter((a) => a.count_in_available_funds));
-const excluded = computed(() => props.accounts.filter((a) => !a.count_in_available_funds));
+const groups = computed(() =>
+    (['spending', 'savings'] as const).map((group) => ({
+        group,
+        accounts: props.accounts.filter((a) => a.account_group === group),
+        totalSen: group === 'spending' ? props.availableFundsSen : props.savingsTotalSen,
+    })),
+);
 
 const recent = computed(() => {
     const id = selected.value?.id;
@@ -100,7 +103,7 @@ const statsFor = (accountId: number): MonthStats =>
             <p class="section-label">Available funds</p>
             <div class="mt-1 flex items-center gap-2">
                 <p class="truncate text-4xl font-extrabold tabular-nums tracking-tight">
-                    {{ formatRM(sum(spending)) }}
+                    {{ formatRM(availableFundsSen) }}
                 </p>
                 <button
                     type="button"
@@ -119,50 +122,48 @@ const statsFor = (accountId: number): MonthStats =>
             <button type="button" class="pill" @click="emit('manage')">Manage</button>
         </div>
 
-        <button v-if="!accounts.length" type="button" class="card w-full px-4 py-10 text-sm font-semibold" @click="emit('manage')">
-            Add your first account
-        </button>
-
-        <CardDeck
-            v-else-if="view === 'deck'"
-            :accounts="accounts"
-            :categories="categories"
-            :stats-for="statsFor"
-            :active-id="selected?.id ?? null"
-            @select="selectedId = $event"
-        />
-
-        <CardCarousel
-            v-else-if="view === 'carousel'"
-            :accounts="accounts"
-            :stats-for="statsFor"
-            :active-id="selected?.id ?? null"
-            @select="selectedId = $event"
-            @manage="emit('manage')"
-        />
-
-        <div v-else class="space-y-4">
-            <section
-                v-for="group in [
-                    { title: 'Spending', accounts: spending, excluded: false },
-                    { title: 'Savings / Excluded', accounts: excluded, excluded: true },
-                ]"
-                :key="group.title"
-                class="card px-4 py-3"
+        <template v-for="entry in groups" :key="entry.group">
+            <button
+                v-if="!entry.accounts.length"
+                type="button"
+                class="card flex w-full items-center gap-3 p-4 text-left"
+                @click="emit('addAccount', entry.group)"
             >
+                <span class="squircle"><Plus class="h-5 w-5" /></span>
+                <span>
+                    <span class="block text-sm font-bold">
+                        {{ entry.group === 'savings' ? 'Add Savings' : 'Add a spending account' }}
+                    </span>
+                    <span class="block text-xs text-slate-600">
+                        {{ entry.group === 'savings' ? 'ASB, KWSP, Versa, Tabung Haji, SSPN' : 'Bank, e-wallet or card' }}
+                    </span>
+                </span>
+            </button>
+
+            <CardStack
+                v-else-if="view === 'stack'"
+                :group="entry.group"
+                :accounts="accounts"
+                :categories="categories"
+                :total-sen="entry.totalSen"
+                :stats-for="statsFor"
+                :selected-id="selected?.id ?? null"
+                @select="selectedId = $event"
+            />
+
+            <section v-else class="card px-4 py-3">
                 <header class="flex items-center justify-between gap-2">
-                    <h2 class="section-label">{{ group.title }}</h2>
-                    <p class="text-sm font-bold tabular-nums">{{ formatRM(sum(group.accounts)) }}</p>
+                    <h2 class="section-label">{{ entry.group }}</h2>
+                    <p class="text-sm font-bold tabular-nums">{{ formatRM(entry.totalSen) }}</p>
                 </header>
                 <span
-                    v-if="group.excluded && group.accounts.length"
+                    v-if="entry.group === 'savings'"
                     class="mt-1 inline-block rounded-full bg-tile px-2.5 py-1 text-[11px] font-semibold text-slate-700"
                 >
-                    Not in available funds
+                    Excluded from available
                 </span>
-                <p v-if="!group.accounts.length" class="py-3 text-xs text-slate-600">No accounts here.</p>
                 <button
-                    v-for="account in group.accounts"
+                    v-for="account in entry.accounts"
                     :key="account.id"
                     type="button"
                     class="-mx-2 flex w-[calc(100%+1rem)] items-center gap-3 rounded-2xl px-2 py-2.5 text-left"
@@ -171,11 +172,16 @@ const statsFor = (accountId: number): MonthStats =>
                     @click="selectedId = account.id"
                 >
                     <InstitutionLogo :code="institutionOf(account)" :size="40" />
-                    <span class="min-w-0 flex-1 truncate text-sm font-semibold">{{ account.name }}</span>
+                    <span class="min-w-0 flex-1">
+                        <span class="block truncate text-sm font-semibold">{{ account.name }}</span>
+                        <span v-if="entry.group === 'spending' && !account.count_in_available_funds" class="block text-xs text-slate-600">
+                            Not in available funds
+                        </span>
+                    </span>
                     <span class="text-sm font-bold tabular-nums">{{ formatRM(account.balance_sen) }}</span>
                 </button>
             </section>
-        </div>
+        </template>
 
         <section class="grid grid-cols-4 gap-2">
             <button

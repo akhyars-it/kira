@@ -28,16 +28,6 @@ return new class extends Migration
             ],
         );
 
-        Account::query()->firstOrCreate(
-            ['name' => 'Cash'],
-            [
-                'type' => 'cash',
-                'balance_sen' => 20000,
-                'color' => '#0f172a',
-                'is_archived' => false,
-            ],
-        );
-
         $categories = [
             ['name' => 'Food & Dining', 'kind' => 'expense', 'bucket' => 'needs', 'icon' => 'utensils'],
             ['name' => 'Transport', 'kind' => 'expense', 'bucket' => 'needs', 'icon' => 'car'],
@@ -75,7 +65,6 @@ return new class extends Migration
             ->whereIn('name', [
                 'Maybank MAE',
                 'TNG eWallet',
-                'Cash',
             ])
             ->delete();
     }

@@ -32,9 +32,7 @@ const select = (categoryId: number | null) => {
             class="flex w-full items-center gap-3 rounded-2xl bg-white p-3 text-left shadow-card"
             @click="open = true"
         >
-            <span class="squircle h-9 w-9">
-                <CategoryIcon :icon="current?.icon" class="h-4 w-4" />
-            </span>
+            <CategoryIcon :icon="current?.icon" :name="current?.name" size="sm" />
             <span class="flex-1 truncate text-sm font-semibold">
                 Category · {{ current?.name ?? anyLabel ?? 'Choose' }}
             </span>

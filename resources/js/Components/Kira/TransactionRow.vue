@@ -10,10 +10,14 @@ defineProps<{ transaction: TransactionItem; showDate?: boolean }>();
 
 <template>
     <button type="button" class="flex w-full items-center gap-3 py-3 text-left">
-        <span class="squircle">
+        <CategoryIcon
+            v-if="transaction.category && transaction.type !== 'transfer'"
+            :icon="transaction.category.icon"
+            :name="transaction.category.name"
+        />
+        <span v-else class="squircle bg-[#F4F4F5]">
             <HandCoins v-if="transaction.iou_flow" class="h-5 w-5" />
             <ArrowLeftRight v-else-if="transaction.type === 'transfer'" class="h-5 w-5" />
-            <CategoryIcon v-else-if="transaction.category" :icon="transaction.category.icon" class="h-5 w-5" />
             <SlidersHorizontal v-else class="h-5 w-5" />
         </span>
         <span class="min-w-0 flex-1">

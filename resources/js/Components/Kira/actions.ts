@@ -2,7 +2,7 @@ import {
     getNotificationCaptureStatus,
     openNotificationAccessSettings,
 } from '@/native/notificationCapture';
-import type { Commitment } from '@/types/kira';
+import type { Account, AccountGroup, Commitment } from '@/types/kira';
 import { router } from '@inertiajs/vue3';
 import { ref } from 'vue';
 
@@ -54,4 +54,28 @@ export const openCaptureSettings = async (): Promise<string> => {
     } catch {
         return 'Open Settings → Notifications → Device & app notifications → Kira, then allow notification access.';
     }
+};
+
+/**
+ * Save the order of one stack. Every account is sent, spending first, so the two
+ * groups never share positions.
+ */
+export const saveAccountOrder = (
+    group: AccountGroup,
+    ids: number[],
+    accounts: Account[],
+    onError: () => void,
+): void => {
+    const idsOf = (wanted: AccountGroup) =>
+        wanted === group
+            ? ids
+            : accounts
+                  .filter((account) => account.account_group === wanted)
+                  .map((account) => account.id);
+
+    router.post(
+        '/accounts/reorder',
+        { ids: [...idsOf('spending'), ...idsOf('savings')] },
+        { preserveScroll: true, onError },
+    );
 };

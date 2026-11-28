@@ -1,35 +1,59 @@
 <script setup lang="ts">
-import type { Account } from '@/types/kira';
-import { Plus } from 'lucide-vue-next';
-import AccountCard from '../AccountCard.vue';
+import type { Account, AccountGroup, Category, MonthStats } from '@/types/kira';
+import { Pencil, Plus } from 'lucide-vue-next';
+import { ref } from 'vue';
+import CardStack from '../CardStack.vue';
 import FullScreen from '../FullScreen.vue';
 
-defineProps<{ accounts: Account[] }>();
+const props = defineProps<{
+    accounts: Account[];
+    categories: Category[];
+    accountMonthStats: Record<string, MonthStats>;
+    availableFundsSen: number;
+    savingsTotalSen: number;
+}>();
 
-const emit = defineEmits<{ close: []; edit: [accountId: number | null] }>();
+const emit = defineEmits<{
+    close: [];
+    edit: [accountId: number];
+    add: [group: AccountGroup];
+}>();
+
+const selectedId = ref<number | null>(null);
+
+const statsFor = (accountId: number): MonthStats =>
+    props.accountMonthStats[accountId] ?? { income_sen: 0, expense_sen: 0 };
+
+const has = (group: AccountGroup) => props.accounts.some((a) => a.account_group === group);
 </script>
 
 <template>
-    <FullScreen title="Accounts & Cards" @close="emit('close')">
-        <p v-if="!accounts.length" class="py-4 text-center text-sm text-slate-600">
-            Add your first account to start recording.
-        </p>
-        <!-- Wallet-style stack: each card overlaps the one above, leaving its name and balance visible. -->
-        <div class="flex flex-col">
-            <button
-                v-for="(account, index) in accounts"
-                :key="account.id"
-                type="button"
-                class="relative h-[196px] rounded-[24px] shadow-[0_-6px_16px_rgba(0,0,0,0.25)] transition active:-translate-y-1"
-                :class="index > 0 ? '-mt-[124px]' : ''"
-                :aria-label="`Edit ${account.name}`"
-                @click="emit('edit', account.id)"
+    <FullScreen title="Account (Card)" @close="emit('close')">
+        <template v-for="group in (['spending', 'savings'] as const)" :key="group">
+            <CardStack
+                v-if="has(group)"
+                :group="group"
+                :accounts="accounts"
+                :categories="categories"
+                :total-sen="group === 'spending' ? availableFundsSen : savingsTotalSen"
+                :stats-for="statsFor"
+                :selected-id="selectedId"
+                @select="selectedId = $event"
             >
-                <AccountCard :account="account" :collapsed="index < accounts.length - 1" />
-            </button>
-        </div>
+                <template #default="{ front }">
+                    <button v-if="front" type="button" class="btn-secondary w-full bg-white shadow-card" @click="emit('edit', front.id)">
+                        <Pencil class="h-4 w-4" /> Edit {{ front.name }}
+                    </button>
+                </template>
+            </CardStack>
+        </template>
+
+        <button v-if="!has('savings')" type="button" class="btn-secondary w-full bg-white shadow-card" @click="emit('add', 'savings')">
+            <Plus class="h-4 w-4" /> Add Savings
+        </button>
+
         <template #footer>
-            <button type="button" class="btn-primary w-full" @click="emit('edit', null)">
+            <button type="button" class="btn-primary w-full" @click="emit('add', 'spending')">
                 <Plus class="h-4 w-4" /> Add account
             </button>
         </template>

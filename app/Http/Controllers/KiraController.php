@@ -10,6 +10,7 @@ use App\Models\Iou;
 use App\Models\RecurringCommitment;
 use App\Models\SavingsGoal;
 use App\Models\Transaction;
+use App\Services\HealthScoreService;
 use App\Services\LedgerBackupService;
 use App\Services\MalaysianNotificationParserService;
 use App\Services\NotificationIngestService;
@@ -31,7 +32,7 @@ class KiraController extends Controller
 {
     private const LEDGER_LIMIT = 400;
 
-    public function index(): Response
+    public function index(HealthScoreService $health): Response
     {
         $currentMonth = now()->format('Y-m');
 
@@ -65,8 +66,19 @@ class KiraController extends Controller
             'accountAllTimeStats' => $this->accountStats(onlyThisMonth: false),
             'categories' => Category::query()
                 ->orderBy('kind')
-                ->orderBy('name')
-                ->get(['id', 'name', 'kind', 'bucket', 'icon']),
+                ->orderBy('sort_order')
+                ->orderBy('id')
+                ->get(['id', 'name', 'kind', 'bucket', 'icon', 'sort_order']),
+            'availableFundsSen' => (int) Account::query()
+                ->where('is_archived', false)
+                ->where('account_group', 'spending')
+                ->where('count_in_available_funds', true)
+                ->sum('balance_sen'),
+            'savingsTotalSen' => (int) Account::query()
+                ->where('is_archived', false)
+                ->where('account_group', 'savings')
+                ->sum('balance_sen'),
+            'healthScore' => $health->compute(),
             'commitments' => RecurringCommitment::query()
                 ->orderBy('due_day')
                 ->orderBy('id')
@@ -189,7 +201,7 @@ class KiraController extends Controller
 
         DB::transaction(function () use ($data, $isSplit, $ledger) {
             $account = Account::create([
-                ...collect($data)->except(['funding_mode', 'opening_balance_sen', 'source_account_id'])->all(),
+                ...collect($this->withAccountGroup($data))->except(['funding_mode', 'opening_balance_sen', 'source_account_id'])->all(),
                 'balance_sen' => $isSplit ? 0 : $data['opening_balance_sen'],
                 'sort_order' => $data['sort_order'] ?? ((int) Account::max('sort_order')) + 1,
             ]);
@@ -229,7 +241,7 @@ class KiraController extends Controller
 
     public function updateAccount(Request $request, Account $account): RedirectResponse
     {
-        $account->update($request->validate($this->accountRules()));
+        $account->update($this->withAccountGroup($request->validate($this->accountRules()), $account));
 
         return back()->with('status', 'Account updated.');
     }
@@ -689,10 +701,34 @@ class KiraController extends Controller
             'type' => ['required', Rule::in(Account::TYPES)],
             'institution' => ['nullable', Rule::in(Account::INSTITUTIONS)],
             'card_theme' => ['sometimes', 'required', Rule::in(Account::CARD_THEMES)],
+            'account_group' => ['sometimes', 'required', Rule::in(Account::GROUPS)],
             'color' => ['sometimes', 'required', 'string', 'regex:/^#[0-9a-fA-F]{6}$/'],
             'credit_limit_sen' => ['nullable', 'integer', 'min:0'],
             'count_in_available_funds' => ['sometimes', 'required', 'boolean'],
             'sort_order' => ['sometimes', 'required', 'integer', 'min:0'],
+        ];
+    }
+
+    /**
+     * Settle an account's group, and never let savings count towards available funds.
+     *
+     * @param  array<string, mixed>  $data
+     * @return array<string, mixed>
+     */
+    private function withAccountGroup(array $data, ?Account $account = null): array
+    {
+        $group = $data['account_group']
+            ?? $account?->account_group
+            ?? Account::groupFor($data['institution'] ?? null, (bool) ($data['count_in_available_funds'] ?? true));
+
+        $counts = $data['count_in_available_funds']
+            // Moving into spending counts again unless told otherwise.
+            ?? ($account === null || $account->account_group !== $group ? true : $account->count_in_available_funds);
+
+        return [
+            ...$data,
+            'account_group' => $group,
+            'count_in_available_funds' => $group === 'spending' && $counts,
         ];
     }
 

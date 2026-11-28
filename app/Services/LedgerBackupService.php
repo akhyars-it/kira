@@ -35,6 +35,8 @@ class LedgerBackupService
         'transactions' => 'transactions',
     ];
 
+    public function __construct(private CategoryCatalogService $categories) {}
+
     /**
      * @return array<string, mixed>
      */
@@ -81,6 +83,9 @@ class LedgerBackupService
                 $counts[$key] = count($rows[$key]);
             }
 
+            // Older backups carry an older category list.
+            $this->categories->sync();
+
             return $counts;
         });
     }
@@ -101,6 +106,8 @@ class LedgerBackupService
         if ($data['version'] === 1) {
             $data = $this->upgradeFromVersionOne($data);
         }
+
+        $data = $this->addAccountGroups($data);
 
         $rules = $this->rules($data);
         $rows = [];
@@ -142,6 +149,36 @@ class LedgerBackupService
 
                 return $row;
             }, $data['commitments']);
+        }
+
+        return $data;
+    }
+
+    /**
+     * Backups taken before accounts were grouped get the group their settings imply.
+     *
+     * @param  array<string, mixed>  $data
+     * @return array<string, mixed>
+     */
+    private function addAccountGroups(array $data): array
+    {
+        if (is_array($data['accounts'] ?? null)) {
+            $data['accounts'] = array_map(function (mixed $row) {
+                if (! is_array($row) || isset($row['account_group'])) {
+                    return $row;
+                }
+
+                $group = Account::groupFor(
+                    is_string($row['institution'] ?? null) ? $row['institution'] : null,
+                    (bool) ($row['count_in_available_funds'] ?? true),
+                );
+
+                return [
+                    ...$row,
+                    'account_group' => $group,
+                    'count_in_available_funds' => $group === 'spending',
+                ];
+            }, $data['accounts']);
         }
 
         return $data;
@@ -222,12 +259,14 @@ class LedgerBackupService
                 'count_in_available_funds' => ['boolean'],
                 'sort_order' => ['integer'],
                 'card_theme' => [Rule::in(Account::CARD_THEMES)],
+                'account_group' => ['required', Rule::in(Account::GROUPS)],
             ],
             'categories' => [
                 'name' => ['required', 'string', 'max:255'],
                 'kind' => ['required', 'in:expense,income'],
                 'bucket' => ['required', 'in:needs,wants,savings'],
                 'icon' => ['required', 'string', 'max:32'],
+                'sort_order' => ['integer'],
             ],
             'budgets' => [
                 'category_id' => ['nullable', 'integer', $categoryId],
