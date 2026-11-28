@@ -62,6 +62,38 @@
         @apply text-[11px] font-bold uppercase tracking-widest text-slate-600;
     }
 
+    .icon-btn {
+        @apply flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#F4F4F5] text-[#09090B] transition active:scale-95;
+    }
+
+    .icon-btn-active {
+        @apply bg-[#09090B] text-white;
+    }
+
+    /* Surfaces drawn on an account card; the colours come from the card's theme. */
+    .card-chip {
+        background: var(--card-chip);
+    }
+
+    .card-solid {
+        background: var(--card-fg);
+        color: var(--card-on-fg);
+    }
+
+    .card-muted {
+        color: var(--card-muted);
+    }
+
+    .card-input {
+        @apply w-full min-w-0 rounded-2xl border-0 px-3 py-2 focus:ring-2 focus:ring-current;
+        background: var(--card-chip);
+        color: var(--card-fg);
+    }
+
+    .card-input::placeholder {
+        color: var(--card-muted);
+    }
+
     .pill-active {
         @apply bg-ink text-white;
     }
@@ -101,6 +133,29 @@
  */
 .status-bar-shield {
     height: var(--safe-top);
+}
+
+/* A swiped-to card slides in from the side the finger moved towards. */
+@keyframes card-from-right {
+    from {
+        translate: 45% 0;
+        opacity: 0.35;
+    }
+}
+
+@keyframes card-from-left {
+    from {
+        translate: -45% 0;
+        opacity: 0.35;
+    }
+}
+
+.card-from-right {
+    animation: card-from-right 320ms ease-out;
+}
+
+.card-from-left {
+    animation: card-from-left 320ms ease-out;
 }
 
 /* The Android shell sets this class while the soft keyboard is open. */

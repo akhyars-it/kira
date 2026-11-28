@@ -30,27 +30,27 @@ import {
 } from 'lucide-vue-next';
 import type { Component } from 'vue';
 
-export const institutions: Record<Institution, { label: string; glow: string }> =
+export const institutions: Record<Institution, { label: string }> =
     {
-        mae: { label: 'Maybank MAE', glow: '#FFCC00' },
-        maybank: { label: 'Maybank', glow: '#FFCC00' },
-        tng: { label: 'Touch ’n Go', glow: '#005ABE' },
-        bank_islam: { label: 'Bank Islam', glow: '#B91C1C' },
-        cimb: { label: 'CIMB', glow: '#DC2626' },
-        public_bank: { label: 'Public Bank', glow: '#DC2626' },
-        rhb: { label: 'RHB', glow: '#0284C7' },
-        hlb: { label: 'Hong Leong', glow: '#1E3A8A' },
-        gxbank: { label: 'GXBank', glow: '#6D28D9' },
-        boost: { label: 'Boost', glow: '#E11D48' },
-        grabpay: { label: 'GrabPay', glow: '#00B14F' },
-        kwsp: { label: 'KWSP', glow: '#1D4ED8' },
-        asb: { label: 'ASB', glow: '#2563EB' },
-        tabung_haji: { label: 'Tabung Haji', glow: '#059669' },
-        versa: { label: 'Versa', glow: '#0D9488' },
-        sspn: { label: 'SSPN', glow: '#1D4ED8' },
-        cash: { label: 'Cash', glow: '#10B981' },
-        credit: { label: 'Credit Card', glow: '#64748B' },
-        other: { label: 'Other', glow: '#64748B' },
+        mae: { label: 'Maybank MAE' },
+        maybank: { label: 'Maybank' },
+        tng: { label: 'Touch ’n Go' },
+        bank_islam: { label: 'Bank Islam' },
+        cimb: { label: 'CIMB' },
+        public_bank: { label: 'Public Bank' },
+        rhb: { label: 'RHB' },
+        hlb: { label: 'Hong Leong' },
+        gxbank: { label: 'GXBank' },
+        boost: { label: 'Boost' },
+        grabpay: { label: 'GrabPay' },
+        kwsp: { label: 'KWSP' },
+        asb: { label: 'ASB' },
+        tabung_haji: { label: 'Tabung Haji' },
+        versa: { label: 'Versa' },
+        sspn: { label: 'SSPN' },
+        cash: { label: 'Cash' },
+        credit: { label: 'Credit Card' },
+        other: { label: 'Other' },
     };
 
 /** Institutions offered for each account group. "Other" doubles as "Other Savings". */
@@ -83,25 +83,70 @@ export const institutionOf = (
         : 'other';
 };
 
-export const cardThemes: Record<
-    CardTheme,
-    { label: string; base: string; sheen: string }
-> = {
-    obsidian: { label: 'Obsidian', base: '#0B0B0E', sheen: '#3F3F46' },
-    rose_gold: { label: 'Rose Gold', base: '#2A171A', sheen: '#E8A598' },
-    glacier: { label: 'Glacier', base: '#0E2230', sheen: '#9BD8F0' },
-    midnight: { label: 'Midnight', base: '#0A1130', sheen: '#4F6BED' },
-    emerald: { label: 'Emerald', base: '#05231A', sheen: '#34D399' },
-};
+interface CardThemeStyle {
+    label: string;
+    /** CSS background of the card face. */
+    background: string;
+    /** Light finishes take dark text. */
+    light?: boolean;
+}
 
-export const cardBackground = (theme: CardTheme, glow: string): string => {
-    const { base, sheen } = cardThemes[theme] ?? cardThemes.obsidian;
-
-    return [
-        `radial-gradient(110% 90% at 100% 0%, ${glow}8c 0%, transparent 58%)`,
-        `radial-gradient(100% 90% at 0% 100%, ${sheen}59 0%, transparent 62%)`,
+const glow = (base: string, primary: string, secondary: string = primary) =>
+    [
+        `radial-gradient(110% 90% at 100% 0%, ${primary}8c 0%, transparent 58%)`,
+        `radial-gradient(100% 90% at 0% 100%, ${secondary}40 0%, transparent 62%)`,
         base,
     ].join(', ');
+
+export const cardThemes: Record<CardTheme, CardThemeStyle> = {
+    obsidian: { label: 'Obsidian Gold', background: glow('#0B0B0E', '#F5B301') },
+    midnight: { label: 'Midnight Cobalt', background: glow('#090D16', '#2F5BFF') },
+    crimson: { label: 'Crimson Velvet', background: glow('#12090C', '#C8102E') },
+    emerald: { label: 'Emerald Vault', background: glow('#081210', '#10B981', '#0D9488') },
+    rose_gold: { label: 'Rose Gold', background: glow('#181114', '#F4A7B9', '#E8A598') },
+    glacier: {
+        label: 'Glacier Silver',
+        background: 'linear-gradient(135deg, #FFFFFF 0%, #DDE3EA 38%, #F7F9FB 58%, #C3CCD6 100%)',
+        light: true,
+    },
+    amethyst: { label: 'Royal Amethyst', background: glow('#110B1A', '#8B5CF6', '#A855F7') },
+    sunset_amber: { label: 'Sunset Copper', background: glow('#160E09', '#F97316', '#C2672D') },
+    titanium: {
+        label: 'Natural Titanium',
+        background: [
+            'repeating-linear-gradient(100deg, rgba(255,255,255,0.16) 0 1px, transparent 1px 4px)',
+            'linear-gradient(135deg, #D9D3CA 0%, #B7AFA4 42%, #CFC8BE 62%, #A9A196 100%)',
+        ].join(', '),
+        light: true,
+    },
+    forest: { label: 'Deep Forest', background: glow('#062118', '#86E3B0', '#D4B24C') },
+    ocean: { label: 'Pacific Teal', background: glow('#071E2B', '#22D3EE', '#2563EB') },
+    pure_carbon: {
+        label: 'Stealth Carbon',
+        background: [
+            'repeating-linear-gradient(45deg, rgba(255,255,255,0.035) 0 2px, transparent 2px 5px)',
+            'repeating-linear-gradient(-45deg, rgba(255,255,255,0.025) 0 2px, transparent 2px 5px)',
+            '#09090B',
+        ].join(', '),
+    },
+};
+
+/**
+ * Background and text colours of a card. Children use the variables, so light finishes
+ * stay readable.
+ */
+export const cardStyle = (theme: CardTheme): Record<string, string> => {
+    const { background, light } = cardThemes[theme] ?? cardThemes.obsidian;
+
+    return {
+        background,
+        color: light ? '#09090B' : '#FFFFFF',
+        '--card-fg': light ? '#09090B' : '#FFFFFF',
+        '--card-on-fg': light ? '#FFFFFF' : '#09090B',
+        '--card-muted': light ? '#27272A' : '#CBD5E1',
+        '--card-chip': light ? 'rgba(9,9,11,0.09)' : 'rgba(255,255,255,0.11)',
+        '--card-error': light ? '#991B1B' : '#FCA5A5',
+    };
 };
 
 export const commitmentKinds: Record<

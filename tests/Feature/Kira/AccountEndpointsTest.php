@@ -4,6 +4,7 @@ namespace Tests\Feature\Kira;
 
 use App\Models\Account;
 use Inertia\Testing\AssertableInertia;
+use PHPUnit\Framework\Attributes\TestWith;
 
 class AccountEndpointsTest extends KiraTestCase
 {
@@ -218,5 +219,40 @@ class AccountEndpointsTest extends KiraTestCase
         $id = $this->account('Cash')->id;
 
         $this->post('/accounts/reorder', ['ids' => [$id, $id]])->assertSessionHasErrors('ids.0');
+    }
+
+    #[TestWith(['obsidian'])]
+    #[TestWith(['midnight'])]
+    #[TestWith(['crimson'])]
+    #[TestWith(['emerald'])]
+    #[TestWith(['rose_gold'])]
+    #[TestWith(['glacier'])]
+    #[TestWith(['amethyst'])]
+    #[TestWith(['sunset_amber'])]
+    #[TestWith(['titanium'])]
+    #[TestWith(['forest'])]
+    #[TestWith(['ocean'])]
+    #[TestWith(['pure_carbon'])]
+    public function test_saves_each_card_theme(string $theme): void
+    {
+        $account = $this->account('TNG eWallet');
+
+        $this->patch("/accounts/{$account->id}", [
+            'name' => $account->name, 'type' => 'ewallet', 'card_theme' => $theme,
+        ])->assertSessionHasNoErrors();
+
+        $this->assertSame($theme, $account->refresh()->card_theme);
+    }
+
+    public function test_rejects_an_unknown_card_theme(): void
+    {
+        $account = $this->account('TNG eWallet');
+
+        $response = $this->patch("/accounts/{$account->id}", [
+            'name' => $account->name, 'type' => 'ewallet', 'card_theme' => 'neon',
+        ]);
+
+        $response->assertSessionHasErrors('card_theme');
+        $this->assertSame('midnight', $account->refresh()->card_theme);
     }
 }

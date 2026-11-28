@@ -18,7 +18,10 @@ class Account extends Model
 
     public const SAVINGS_INSTITUTIONS = ['asb', 'kwsp', 'versa', 'tabung_haji', 'sspn'];
 
-    public const CARD_THEMES = ['obsidian', 'rose_gold', 'glacier', 'midnight', 'emerald'];
+    public const CARD_THEMES = [
+        'obsidian', 'midnight', 'crimson', 'emerald', 'rose_gold', 'glacier',
+        'amethyst', 'sunset_amber', 'titanium', 'forest', 'ocean', 'pure_carbon',
+    ];
 
     protected $guarded = [];
 

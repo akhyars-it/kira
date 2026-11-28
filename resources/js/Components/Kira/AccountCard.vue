@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { Account, MonthStats } from '@/types/kira';
 import { computed } from 'vue';
-import { cardBackground, institutionOf, institutions } from './catalog';
+import { cardStyle, institutionOf, institutions } from './catalog';
 import { formatRM } from './format';
 import InstitutionLogo from './InstitutionLogo.vue';
 
@@ -12,7 +12,6 @@ const props = defineProps<{
         | 'type'
         | 'institution'
         | 'card_theme'
-        | 'color'
         | 'balance_sen'
         | 'credit_limit_sen'
         | 'count_in_available_funds'
@@ -39,21 +38,12 @@ const subtitle = computed(() => {
         ? typeLabels[props.account.type]
         : label;
 });
-
-const background = computed(() =>
-    cardBackground(
-        props.account.card_theme,
-        institution.value === 'other'
-            ? props.account.color
-            : institutions[institution.value].glow,
-    ),
-);
 </script>
 
 <template>
     <article
-        class="flex h-full min-h-[196px] w-full flex-col justify-between rounded-[24px] border border-white/10 p-4 text-left text-white"
-        :style="{ background }"
+        class="flex h-full min-h-[196px] w-full flex-col justify-between rounded-[24px] border border-white/10 p-4 text-left"
+        :style="cardStyle(account.card_theme)"
     >
         <div class="flex items-center gap-3">
             <InstitutionLogo :code="institution" :size="40" />
@@ -61,7 +51,7 @@ const background = computed(() =>
                 <p class="truncate text-sm font-semibold">
                     {{ account.name || 'Account name' }}
                 </p>
-                <p class="truncate text-xs text-slate-300">
+                <p class="card-muted truncate text-xs">
                     {{ subtitle }}
                     <span v-if="!account.count_in_available_funds">
                         · Excluded
@@ -80,7 +70,7 @@ const background = computed(() =>
             </p>
             <p
                 v-if="account.type === 'credit' && account.credit_limit_sen !== null"
-                class="mt-0.5 text-xs tabular-nums text-slate-300"
+                class="card-muted mt-0.5 text-xs tabular-nums"
             >
                 Limit {{ formatRM(account.credit_limit_sen) }}
             </p>
@@ -88,11 +78,11 @@ const background = computed(() =>
 
         <div v-if="stats" class="grid grid-cols-2 gap-3 text-xs" :class="collapsed ? 'invisible' : ''">
             <div>
-                <p class="text-slate-300">Income this month</p>
+                <p class="card-muted">Income this month</p>
                 <p class="font-semibold tabular-nums">{{ formatRM(stats.income_sen) }}</p>
             </div>
             <div class="text-right">
-                <p class="text-slate-300">Spent this month</p>
+                <p class="card-muted">Spent this month</p>
                 <p class="font-semibold tabular-nums">{{ formatRM(stats.expense_sen) }}</p>
             </div>
         </div>

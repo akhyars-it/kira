@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import type { Account, AccountGroup, AccountType, CardTheme, Institution } from '@/types/kira';
 import { router, useForm } from '@inertiajs/vue3';
+import { Check } from 'lucide-vue-next';
 import { computed, ref, watch } from 'vue';
 import AccountCard from '../AccountCard.vue';
 import AccountPills from '../AccountPills.vue';
-import { cardThemes, groupInstitutions, institutionOf, institutions } from '../catalog';
+import { cardStyle, cardThemes, groupInstitutions, institutionOf, institutions } from '../catalog';
 import { optionalSen, parseSen, senToInput } from '../format';
 import FullScreen from '../FullScreen.vue';
 import InstitutionLogo from '../InstitutionLogo.vue';
@@ -85,7 +86,6 @@ const preview = computed(() => ({
     type: form.type,
     institution: form.institution,
     card_theme: form.card_theme,
-    color: existing?.color ?? '#64748B',
     balance_sen: existing?.balance_sen ?? parseSen(form.opening_rm) ?? 0,
     credit_limit_sen: parseSen(form.credit_limit_rm),
     count_in_available_funds: form.count_in_available_funds,
@@ -174,23 +174,25 @@ const remove = () => {
 
             <PillGroup v-if="form.account_group === 'spending'" v-model="form.type" :options="types" label="Type" wrap />
 
-            <fieldset>
-                <legend class="section-label mb-2">Card theme</legend>
-                <div class="grid grid-cols-5 gap-2">
+            <fieldset class="min-w-0">
+                <legend class="section-label mb-2">Card design</legend>
+                <div class="no-scrollbar -mx-4 flex gap-3 overflow-x-auto px-4 py-1">
                     <button
                         v-for="(theme, key) in cardThemes"
                         :key="key"
                         type="button"
-                        class="flex flex-col items-center gap-1.5 rounded-2xl py-2 text-[10px] font-semibold"
-                        :class="form.card_theme === key ? 'bg-white ring-2 ring-ink' : ''"
+                        class="w-28 shrink-0 text-left"
                         :aria-pressed="form.card_theme === key"
                         @click="form.card_theme = key"
                     >
                         <span
-                            class="h-9 w-9 rounded-xl border border-black/10"
-                            :style="{ background: `linear-gradient(135deg, ${theme.sheen}, ${theme.base} 70%)` }"
-                        />
-                        <span class="text-center leading-tight">{{ theme.label }}</span>
+                            class="flex h-[68px] w-full items-end justify-end rounded-2xl border border-black/10 p-2"
+                            :class="form.card_theme === key ? 'ring-2 ring-ink ring-offset-2 ring-offset-canvas' : ''"
+                            :style="cardStyle(key)"
+                        >
+                            <Check v-if="form.card_theme === key" class="h-4 w-4" />
+                        </span>
+                        <span class="mt-1.5 block text-[11px] font-semibold leading-tight">{{ theme.label }}</span>
                     </button>
                 </div>
                 <p v-if="errors.card_theme" class="field-error">{{ errors.card_theme }}</p>

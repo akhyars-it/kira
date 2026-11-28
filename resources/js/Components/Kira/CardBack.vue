@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import type { Account, Category } from '@/types/kira';
 import { useForm } from '@inertiajs/vue3';
-import { ArrowLeftRight, Plus, Undo2 } from 'lucide-vue-next';
+import { RotateCw } from 'lucide-vue-next';
 import { computed, ref, watch } from 'vue';
-import { cardBackground, institutionOf, institutions } from './catalog';
+import { cardStyle, institutionOf } from './catalog';
 import CategoryIcon from './CategoryIcon.vue';
-import { parseSen, todayISO } from './format';
+import { amountsHidden, parseSen, senToInput, todayISO } from './format';
 import InstitutionLogo from './InstitutionLogo.vue';
 
 const props = defineProps<{
@@ -16,153 +16,232 @@ const props = defineProps<{
 
 const emit = defineEmits<{ done: [] }>();
 
-const mode = ref<'expense' | 'transfer'>('expense');
+type Mode = 'expense' | 'adjust' | 'transfer';
 
-const expenseCategories = computed(() =>
-    props.categories.filter((category) => category.kind === 'expense'),
-);
+const modes: Array<{ id: Mode; label: string }> = [
+    { id: 'expense', label: 'Expense' },
+    { id: 'adjust', label: 'Add / Adjust' },
+    { id: 'transfer', label: 'Transfer' },
+];
 
-const targets = computed(() =>
-    props.accounts.filter((account) => account.id !== props.account.id),
-);
+const mode = ref<Mode>('expense');
+const adjustMode = ref<'add' | 'set'>('add');
+
+const ofKind = (kind: Category['kind']) => props.categories.filter((c) => c.kind === kind);
+
+const targets = computed(() => props.accounts.filter((a) => a.id !== props.account.id));
 
 const form = useForm({
     amount_rm: '',
+    // Left empty while amounts are hidden, so the back does not reveal the balance.
+    target_rm: amountsHidden.value ? '' : senToInput(props.account.balance_sen),
     note: '',
-    category_id: expenseCategories.value[0]?.id ?? null,
+    expense_category_id: ofKind('expense')[0]?.id ?? null,
+    // A top-up is rarely salary, so it starts as "Other".
+    income_category_id:
+        (ofKind('income').find((c) => c.name === 'Other') ?? ofKind('income')[0])?.id ?? null,
     to_account_id: targets.value[0]?.id ?? null,
 });
 
-watch(mode, () => form.clearErrors());
+watch([mode, adjustMode], () => form.clearErrors());
+
+const isSetExact = computed(() => mode.value === 'adjust' && adjustMode.value === 'set');
+
+const choices = computed(() => {
+    if (mode.value === 'expense') {
+        return ofKind('expense');
+    }
+
+    // The default top-up category leads, so the selected pill is visible.
+    return [...ofKind('income')].sort((a, b) => Number(b.name === 'Other') - Number(a.name === 'Other'));
+});
+
+const chosenCategory = computed({
+    get: () => (mode.value === 'expense' ? form.expense_category_id : form.income_category_id),
+    set: (id) => {
+        if (mode.value === 'expense') {
+            form.expense_category_id = id;
+        } else {
+            form.income_category_id = id;
+        }
+    },
+});
+
+const submitLabel = computed(() => {
+    if (mode.value === 'expense') {
+        return 'Record Expense';
+    }
+
+    if (mode.value === 'transfer') {
+        return 'Transfer';
+    }
+
+    return adjustMode.value === 'add' ? 'Add Money' : 'Set Balance';
+});
 
 const error = computed(() => Object.values(form.errors)[0]);
 
 const submit = () => {
-    const isTransfer = mode.value === 'transfer';
+    if (form.processing) {
+        return;
+    }
+
+    const options = { preserveScroll: true, onSuccess: () => emit('done') };
+
+    if (isSetExact.value) {
+        form.transform((data) => ({
+            balance_sen: parseSen(data.target_rm),
+            note: data.note.trim() || null,
+        })).post(`/accounts/${props.account.id}/adjust`, options);
+
+        return;
+    }
+
+    const type = mode.value === 'adjust' ? 'income' : mode.value;
+    const categoryId = chosenCategory.value;
 
     form.transform((data) => {
-        const fallback = isTransfer
-            ? `Transfer to ${targets.value.find((a) => a.id === data.to_account_id)?.name ?? 'account'}`
-            : (expenseCategories.value.find((c) => c.id === data.category_id)?.name ?? 'Expense');
+        const target = targets.value.find((a) => a.id === data.to_account_id)?.name ?? 'account';
+        const fallback = {
+            expense: props.categories.find((c) => c.id === categoryId)?.name ?? 'Expense',
+            income: 'Top up',
+            transfer: `Transfer to ${target}`,
+        }[type];
 
         return {
-            type: mode.value,
+            type,
             account_id: props.account.id,
-            to_account_id: isTransfer ? data.to_account_id : null,
-            category_id: isTransfer ? null : data.category_id,
+            to_account_id: type === 'transfer' ? data.to_account_id : null,
+            category_id: type === 'transfer' ? null : categoryId,
             amount_sen: parseSen(data.amount_rm),
             merchant_or_note: data.note.trim() || fallback,
             transacted_on: todayISO(),
         };
-    }).post('/transactions', {
-        preserveScroll: true,
-        onSuccess: () => {
-            form.reset('amount_rm', 'note');
-            emit('done');
-        },
-    });
+    }).post('/transactions', options);
 };
-
-const background = computed(() => {
-    const institution = institutionOf(props.account);
-
-    return cardBackground(props.account.card_theme, institutions[institution].glow);
-});
 </script>
 
 <template>
     <form
-        class="flex h-full w-full touch-pan-y flex-col gap-2.5 overflow-y-auto rounded-[24px] border border-white/10 p-4 text-white"
-        :style="{ background }"
+        class="flex h-full w-full touch-pan-y flex-col gap-2 overflow-y-auto rounded-[24px] border border-white/10 p-3"
+        :style="cardStyle(account.card_theme)"
         novalidate
         @submit.prevent="submit"
     >
         <div class="flex items-center gap-2">
-            <InstitutionLogo :code="institutionOf(account)" :size="28" />
-            <p class="min-w-0 flex-1 truncate text-sm font-semibold">{{ account.name }}</p>
-            <button type="button" class="flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-2 text-xs font-semibold" @click="emit('done')">
-                <Undo2 class="h-3.5 w-3.5" /> Flip back
+            <div class="card-chip grid flex-1 grid-cols-[1fr_1.35fr_1fr] gap-1 rounded-full p-1">
+                <button
+                    v-for="tab in modes"
+                    :key="tab.id"
+                    type="button"
+                    class="whitespace-nowrap rounded-full py-1.5 text-[11px] font-bold"
+                    :class="mode === tab.id ? 'card-solid' : ''"
+                    :aria-pressed="mode === tab.id"
+                    @click="mode = tab.id"
+                >
+                    {{ tab.label }}
+                </button>
+            </div>
+            <button type="button" class="card-chip flex h-9 w-9 shrink-0 items-center justify-center rounded-xl" aria-label="Flip back" @click="emit('done')">
+                <RotateCw class="h-4 w-4" />
             </button>
         </div>
 
-        <div class="grid grid-cols-2 gap-1 rounded-full bg-white/10 p-1">
+        <p class="flex items-center gap-2 text-xs font-semibold">
+            <InstitutionLogo :code="institutionOf(account)" :size="22" />
+            <span class="truncate">{{ account.name }}</span>
+        </p>
+
+        <div v-if="mode === 'adjust'" class="grid grid-cols-2 gap-1">
             <button
-                v-for="tab in [
-                    { id: 'expense' as const, label: 'Quick Expense', icon: Plus },
-                    { id: 'transfer' as const, label: 'Transfer to Account', icon: ArrowLeftRight },
+                v-for="option in [
+                    { id: 'add' as const, label: '+ Add Money' },
+                    { id: 'set' as const, label: 'Set Exact' },
                 ]"
-                :key="tab.id"
+                :key="option.id"
                 type="button"
-                class="flex items-center justify-center gap-1.5 rounded-full py-1.5 text-xs font-bold"
-                :class="mode === tab.id ? 'bg-white text-ink' : 'text-slate-200'"
-                :aria-pressed="mode === tab.id"
-                @click="mode = tab.id"
+                class="rounded-full py-1.5 text-xs font-bold"
+                :class="adjustMode === option.id ? 'card-solid' : 'card-chip'"
+                :aria-pressed="adjustMode === option.id"
+                @click="adjustMode = option.id"
             >
-                <component :is="tab.icon" class="h-3.5 w-3.5" /> {{ tab.label }}
+                {{ option.label }}
             </button>
         </div>
 
-        <label class="flex items-center gap-2 rounded-2xl bg-white/10 px-3">
-            <span class="text-sm font-bold text-slate-300">RM</span>
+        <label class="card-chip flex items-center gap-2 rounded-2xl px-3">
+            <span class="card-muted text-sm font-bold">RM</span>
             <input
+                v-if="isSetExact"
+                v-model="form.target_rm"
+                type="text"
+                inputmode="decimal"
+                placeholder="New balance"
+                aria-label="New balance in ringgit"
+                class="card-input !bg-transparent !px-0 text-2xl font-bold tabular-nums"
+            />
+            <input
+                v-else
                 v-model="form.amount_rm"
                 type="text"
                 inputmode="decimal"
                 placeholder="0.00"
                 aria-label="Amount in ringgit"
-                class="min-w-0 flex-1 border-0 bg-transparent px-0 py-2 text-2xl font-bold tabular-nums placeholder:text-slate-400 focus:ring-0"
+                class="card-input !bg-transparent !px-0 text-2xl font-bold tabular-nums"
             />
         </label>
 
+        <div v-if="mode === 'transfer'" class="no-scrollbar flex shrink-0 gap-2 overflow-x-auto">
+            <button
+                v-for="target in targets"
+                :key="target.id"
+                type="button"
+                class="flex shrink-0 items-center gap-1.5 rounded-full py-1 pl-1 pr-3 text-xs font-semibold"
+                :class="form.to_account_id === target.id ? 'card-solid' : 'card-chip'"
+                :aria-pressed="form.to_account_id === target.id"
+                @click="form.to_account_id = target.id"
+            >
+                <InstitutionLogo :code="institutionOf(target)" :size="26" />
+                {{ target.name }}
+            </button>
+            <p v-if="!targets.length" class="card-muted py-2 text-xs">Add another account first.</p>
+        </div>
+
+        <div v-else-if="!isSetExact" class="no-scrollbar flex shrink-0 gap-2 overflow-x-auto">
+            <button
+                v-for="category in choices"
+                :key="category.id"
+                type="button"
+                class="flex shrink-0 items-center gap-1.5 rounded-full px-3 py-2 text-xs font-semibold"
+                :class="chosenCategory === category.id ? 'card-solid' : 'card-chip'"
+                :aria-pressed="chosenCategory === category.id"
+                @click="chosenCategory = category.id"
+            >
+                <CategoryIcon :icon="category.icon" :name="category.name" bare class="h-3.5 w-3.5" />
+                {{ category.name }}
+            </button>
+        </div>
+
+        <p v-else class="card-muted text-xs">The difference is recorded in the ledger as an adjustment.</p>
+
         <input
+            v-if="mode !== 'transfer'"
             v-model="form.note"
             type="text"
             maxlength="255"
             placeholder="Note (optional)"
             aria-label="Note"
-            class="w-full rounded-2xl border-0 bg-white/10 px-3 py-2 text-sm placeholder:text-slate-300 focus:ring-2 focus:ring-white"
+            class="card-input text-sm"
         />
 
-        <div class="no-scrollbar flex shrink-0 gap-2 overflow-x-auto" data-no-swipe>
-            <template v-if="mode === 'expense'">
-                <button
-                    v-for="category in expenseCategories"
-                    :key="category.id"
-                    type="button"
-                    class="flex shrink-0 items-center gap-1.5 rounded-full px-3 py-2 text-xs font-semibold"
-                    :class="form.category_id === category.id ? 'bg-white text-ink' : 'bg-white/10'"
-                    :aria-pressed="form.category_id === category.id"
-                    @click="form.category_id = category.id"
-                >
-                    <CategoryIcon :icon="category.icon" :name="category.name" bare class="h-3.5 w-3.5" />
-                    {{ category.name }}
-                </button>
-            </template>
-            <template v-else>
-                <button
-                    v-for="target in targets"
-                    :key="target.id"
-                    type="button"
-                    class="flex shrink-0 items-center gap-1.5 rounded-full py-1 pl-1 pr-3 text-xs font-semibold"
-                    :class="form.to_account_id === target.id ? 'bg-white text-ink' : 'bg-white/10'"
-                    :aria-pressed="form.to_account_id === target.id"
-                    @click="form.to_account_id = target.id"
-                >
-                    <InstitutionLogo :code="institutionOf(target)" :size="26" />
-                    {{ target.name }}
-                </button>
-                <p v-if="!targets.length" class="py-2 text-xs text-slate-300">Add another account first.</p>
-            </template>
-        </div>
-
-        <p v-if="error" class="text-xs font-semibold text-red-300" role="alert">{{ error }}</p>
+        <p v-if="error" class="text-xs font-semibold" style="color: var(--card-error)" role="alert">{{ error }}</p>
 
         <button
             type="submit"
-            class="mt-auto min-h-[42px] shrink-0 rounded-full bg-white text-sm font-bold text-ink disabled:opacity-50"
+            class="card-solid mt-auto min-h-[40px] shrink-0 rounded-full text-sm font-bold disabled:opacity-50"
             :disabled="form.processing || (mode === 'transfer' && !targets.length)"
         >
-            {{ form.processing ? 'Saving…' : mode === 'expense' ? 'Save expense' : 'Transfer to Another Account' }}
+            {{ form.processing ? 'Saving…' : submitLabel }}
         </button>
     </form>
 </template>

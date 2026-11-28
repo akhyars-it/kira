@@ -8,6 +8,7 @@ import LedgerTab from '@/Components/Kira/LedgerTab.vue';
 import PlansTab from '@/Components/Kira/PlansTab.vue';
 import ReportsScreen from '@/Components/Kira/ReportsScreen.vue';
 import { scrollToTop } from '@/Components/Kira/scroll';
+import { MANAGE_CARD_ID } from '@/Components/Kira/selection';
 import AccountFormSheet from '@/Components/Kira/sheets/AccountFormSheet.vue';
 import AccountsSheet from '@/Components/Kira/sheets/AccountsSheet.vue';
 import AutoCaptureSheet from '@/Components/Kira/sheets/AutoCaptureSheet.vue';
@@ -123,7 +124,8 @@ useBackLayer(
 
 const ledgerFilters = ref<LedgerFilters>(defaultFilters(props.currentMonth));
 const planFilter = ref<PlanFilter>('all');
-const selectedAccountId = ref<number | null>(props.accounts[0]?.id ?? null);
+// Home picks the first visible card when nothing is selected yet.
+const selectedAccountId = ref<number | null>(null);
 const sheet = ref<SheetState | null>(null);
 const showReports = ref(false);
 const showHealth = ref(false);
@@ -134,8 +136,8 @@ watch(
     (accounts) => {
         const exists = (id: number | null) => accounts.some((a) => a.id === id);
 
-        if (!exists(selectedAccountId.value)) {
-            selectedAccountId.value = accounts[0]?.id ?? null;
+        if (selectedAccountId.value !== MANAGE_CARD_ID && !exists(selectedAccountId.value)) {
+            selectedAccountId.value = null;
         }
 
         if (!exists(ledgerFilters.value.accountId)) {
@@ -325,7 +327,7 @@ onUnmounted(() => {
             :accounts="accounts"
             :categories="categories"
             :initial-type="sheet.type"
-            :initial-account-id="sheet.accountId ?? selectedAccountId"
+            :initial-account-id="sheet.accountId ?? (selectedAccountId || null)"
             @close="closeSheet"
         />
         <ParseAlertSheet v-else-if="sheet?.name === 'parse'" :accounts="accounts" :categories="categories" @close="closeSheet" />
@@ -374,8 +376,6 @@ onUnmounted(() => {
         <AccountsSheet
             v-else-if="sheet?.name === 'accounts'"
             :accounts="accounts"
-            :categories="categories"
-            :account-month-stats="accountMonthStats"
             :available-funds-sen="availableFundsSen"
             :savings-total-sen="savingsTotalSen"
             @close="closeSheet"

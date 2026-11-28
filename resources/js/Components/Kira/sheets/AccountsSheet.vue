@@ -1,14 +1,13 @@
 <script setup lang="ts">
-import type { Account, AccountGroup, Category, MonthStats } from '@/types/kira';
-import { Pencil, Plus } from 'lucide-vue-next';
+import { useBackLayer } from '@/composables/useAndroidBackStack';
+import type { Account, AccountGroup } from '@/types/kira';
+import { ArrowUpDown, Plus } from 'lucide-vue-next';
 import { ref } from 'vue';
-import CardStack from '../CardStack.vue';
 import FullScreen from '../FullScreen.vue';
+import WalletStack from '../WalletStack.vue';
 
 const props = defineProps<{
     accounts: Account[];
-    categories: Category[];
-    accountMonthStats: Record<string, MonthStats>;
     availableFundsSen: number;
     savingsTotalSen: number;
 }>();
@@ -19,33 +18,47 @@ const emit = defineEmits<{
     add: [group: AccountGroup];
 }>();
 
-const selectedId = ref<number | null>(null);
+const reordering = ref(false);
 
-const statsFor = (accountId: number): MonthStats =>
-    props.accountMonthStats[accountId] ?? { income_sen: 0, expense_sen: 0 };
+useBackLayer(
+    () => reordering.value,
+    () => (reordering.value = false),
+);
 
 const has = (group: AccountGroup) => props.accounts.some((a) => a.account_group === group);
 </script>
 
 <template>
     <FullScreen title="Account (Card)" @close="emit('close')">
+        <template #action>
+            <button
+                type="button"
+                class="icon-btn"
+                :class="reordering ? 'icon-btn-active' : ''"
+                aria-label="Reorder cards"
+                :aria-pressed="reordering"
+                @click="reordering = !reordering"
+            >
+                <ArrowUpDown class="h-[18px] w-[18px]" :stroke-width="1.75" />
+            </button>
+        </template>
+
+        <p v-if="!accounts.length" class="py-4 text-center text-sm text-slate-600">
+            Add your first account to start recording.
+        </p>
+        <p v-else class="text-center text-xs text-slate-600" role="status">
+            {{ reordering ? 'Drag a handle to move a card.' : 'Tap a card to edit it.' }}
+        </p>
+
         <template v-for="group in (['spending', 'savings'] as const)" :key="group">
-            <CardStack
+            <WalletStack
                 v-if="has(group)"
                 :group="group"
                 :accounts="accounts"
-                :categories="categories"
                 :total-sen="group === 'spending' ? availableFundsSen : savingsTotalSen"
-                :stats-for="statsFor"
-                :selected-id="selectedId"
-                @select="selectedId = $event"
-            >
-                <template #default="{ front }">
-                    <button v-if="front" type="button" class="btn-secondary w-full bg-white shadow-card" @click="emit('edit', front.id)">
-                        <Pencil class="h-4 w-4" /> Edit {{ front.name }}
-                    </button>
-                </template>
-            </CardStack>
+                :reordering="reordering"
+                @edit="emit('edit', $event)"
+            />
         </template>
 
         <button v-if="!has('savings')" type="button" class="btn-secondary w-full bg-white shadow-card" @click="emit('add', 'savings')">

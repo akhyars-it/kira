@@ -25,10 +25,17 @@ export type AccountGroup = 'spending' | 'savings';
 
 export type CardTheme =
     | 'obsidian'
+    | 'midnight'
+    | 'crimson'
+    | 'emerald'
     | 'rose_gold'
     | 'glacier'
-    | 'midnight'
-    | 'emerald';
+    | 'amethyst'
+    | 'sunset_amber'
+    | 'titanium'
+    | 'forest'
+    | 'ocean'
+    | 'pure_carbon';
 
 export interface Account {
     id: number;

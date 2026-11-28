@@ -5,7 +5,12 @@ import { sourceLabels } from './catalog';
 import CategoryIcon from './CategoryIcon.vue';
 import { shortDate, signedAmount } from './format';
 
-defineProps<{ transaction: TransactionItem; showDate?: boolean }>();
+defineProps<{
+    transaction: TransactionItem;
+    showDate?: boolean;
+    /** Makes the account stand out in a feed that mixes accounts. */
+    accountBadge?: boolean;
+}>();
 </script>
 
 <template>
@@ -25,7 +30,9 @@ defineProps<{ transaction: TransactionItem; showDate?: boolean }>();
             <span class="mt-0.5 flex items-center gap-1.5 text-xs text-slate-600">
                 <span class="truncate">
                     <template v-if="showDate">{{ shortDate(transaction.transacted_on) }} · </template>
-                    {{ transaction.account?.name }}
+                    <span :class="accountBadge ? 'rounded-md bg-[#09090B] px-1.5 py-0.5 text-[10px] font-semibold text-white' : ''">
+                        {{ transaction.account?.name }}
+                    </span>
                     <template v-if="transaction.iou_flow"> · IOU</template>
                     <template v-else-if="transaction.type === 'transfer'">
                         → {{ transaction.to_account?.name ?? 'Removed' }}
