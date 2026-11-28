@@ -9,7 +9,11 @@ import { parseSen, todayISO } from '../format';
 import FullScreen from '../FullScreen.vue';
 import PillGroup from '../PillGroup.vue';
 
-const props = defineProps<{ accounts: Account[] }>();
+const props = defineProps<{
+    accounts: Account[];
+    /** Carried over from a transaction that turned out to be a loan. */
+    prefill?: { amount_rm: string; account_id: number | null; note: string };
+}>();
 
 const emit = defineEmits<{ close: [] }>();
 
@@ -21,9 +25,9 @@ const directions: Array<{ value: Iou['direction']; label: string }> = [
 const form = useForm({
     direction: 'owed_to_me' as Iou['direction'],
     person_name: '',
-    amount_rm: '',
-    note: '',
-    account_id: null as number | null,
+    amount_rm: props.prefill?.amount_rm ?? '',
+    note: props.prefill?.note ?? '',
+    account_id: props.prefill?.account_id ?? null,
     occurred_on: todayISO(),
     due_on: '',
 });

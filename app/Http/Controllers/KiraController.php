@@ -155,24 +155,54 @@ class KiraController extends Controller
             'merchant_or_note' => ['required', 'string', 'max:255'],
             'transacted_on' => ['required', 'date'],
             'payment_method' => ['sometimes', 'required', Rule::in(Transaction::PAYMENT_METHODS)],
-        ], [], [
+            // Charges or interest taken from the source account on top of a transfer.
+            'fee_sen' => ['exclude_unless:type,transfer', 'nullable', 'integer', 'min:0'],
+            'fee_category_id' => [
+                'exclude_unless:type,transfer',
+                'nullable',
+                Rule::exists('categories', 'id')->where('kind', 'expense'),
+            ],
+        ], [
+            'fee_sen.integer' => 'Enter the charges as an amount such as 1.50.',
+        ], [
             'account_id' => 'account',
             'to_account_id' => 'destination account',
             'category_id' => 'category',
             'amount_sen' => 'amount',
             'merchant_or_note' => 'merchant or note',
             'transacted_on' => 'date',
+            'fee_sen' => 'charges',
+            'fee_category_id' => 'charges category',
         ]);
 
-        $ledger->record([
-            ...$data,
-            'source' => 'manual',
-            'to_account_id' => $data['type'] === 'transfer' ? $data['to_account_id'] : null,
-            'category_id' => $data['type'] === 'transfer' ? null : ($data['category_id'] ?? null),
-            'recurring_commitment_id' => $data['recurring_commitment_id'] ?? null,
-        ]);
+        $feeSen = (int) ($data['fee_sen'] ?? 0);
+        $feeCategoryId = $data['fee_category_id'] ?? null;
+        unset($data['fee_sen'], $data['fee_category_id']);
 
-        return back()->with('status', 'Transaction recorded.');
+        DB::transaction(function () use ($data, $ledger, $feeSen, $feeCategoryId) {
+            $ledger->record([
+                ...$data,
+                'source' => 'manual',
+                'to_account_id' => $data['type'] === 'transfer' ? $data['to_account_id'] : null,
+                'category_id' => $data['type'] === 'transfer' ? null : ($data['category_id'] ?? null),
+                'recurring_commitment_id' => $data['recurring_commitment_id'] ?? null,
+            ]);
+
+            if ($feeSen > 0) {
+                $ledger->record([
+                    'type' => 'expense',
+                    'account_id' => $data['account_id'],
+                    'category_id' => $feeCategoryId ?? $this->defaultFeeCategoryId(),
+                    'amount_sen' => $feeSen,
+                    'merchant_or_note' => Str::substr('Charges: '.$data['merchant_or_note'], 0, 255),
+                    'transacted_on' => $data['transacted_on'],
+                    'source' => 'manual',
+                    'payment_method' => 'transfer',
+                ]);
+            }
+        });
+
+        return back()->with('status', $feeSen > 0 ? 'Transfer and charges recorded.' : 'Transaction recorded.');
     }
 
     public function destroyTransaction(Transaction $transaction, TransactionLedgerService $ledger): RedirectResponse
@@ -684,6 +714,16 @@ class KiraController extends Controller
             'transacted_on' => $date,
             'source' => 'manual',
         ]);
+    }
+
+    /**
+     * "Bills & Utilities", or "Other" when that is missing.
+     */
+    private function defaultFeeCategoryId(): ?int
+    {
+        $expense = fn (string $name) => Category::where('kind', 'expense')->where('name', $name)->value('id');
+
+        return $expense('Bills & Utilities') ?? $expense('Other');
     }
 
     private function openAccount(): Exists

@@ -328,6 +328,7 @@ onUnmounted(() => {
             :categories="categories"
             :initial-type="sheet.type"
             :initial-account-id="sheet.accountId ?? (selectedAccountId || null)"
+            @lend="openSheet({ name: 'iou', prefill: $event })"
             @close="closeSheet"
         />
         <ParseAlertSheet v-else-if="sheet?.name === 'parse'" :accounts="accounts" :categories="categories" @close="closeSheet" />
@@ -366,7 +367,7 @@ onUnmounted(() => {
         />
         <GoalSheet v-else-if="sheet?.name === 'goal'" @close="closeSheet" />
         <GoalDetailSheet v-else-if="sheet?.name === 'goal-detail' && openGoal" :goal="openGoal" :accounts="accounts" @close="closeSheet" />
-        <IouSheet v-else-if="sheet?.name === 'iou'" :accounts="accounts" @close="closeSheet" />
+        <IouSheet v-else-if="sheet?.name === 'iou'" :accounts="accounts" :prefill="sheet.prefill" @close="closeSheet" />
         <IouSettleSheet
             v-else-if="sheet?.name === 'iou-settle' && settlingIou"
             :iou="settlingIou"

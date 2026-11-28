@@ -135,27 +135,10 @@
     height: var(--safe-top);
 }
 
-/* A swiped-to card slides in from the side the finger moved towards. */
-@keyframes card-from-right {
-    from {
-        translate: 45% 0;
-        opacity: 0.35;
-    }
-}
-
-@keyframes card-from-left {
-    from {
-        translate: -45% 0;
-        opacity: 0.35;
-    }
-}
-
-.card-from-right {
-    animation: card-from-right 320ms ease-out;
-}
-
-.card-from-left {
-    animation: card-from-left 320ms ease-out;
+/* A card waiting in the deck keeps its colours but not its text. */
+.deck-behind article > * {
+    visibility: hidden;
+    transition: visibility 0s linear 200ms;
 }
 
 /* The Android shell sets this class while the soft keyboard is open. */

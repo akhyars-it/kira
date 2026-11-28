@@ -3,6 +3,7 @@
 namespace Tests\Feature\Kira;
 
 use App\Models\Budget;
+use App\Models\Category;
 use App\Models\Transaction;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Carbon;
@@ -185,5 +186,82 @@ class LedgerEndpointsTest extends KiraTestCase
         ])->assertCreated();
 
         $this->assertSame(7250, $tng->refresh()->balance_sen);
+    }
+
+    /**
+     * @param  array<string, mixed>  $extra
+     * @return array<string, mixed>
+     */
+    private function transfer(array $extra = []): array
+    {
+        return [
+            'type' => 'transfer',
+            'account_id' => $this->account('Maybank MAE')->id,
+            'to_account_id' => $this->account('Cash')->id,
+            'amount_sen' => 10000,
+            'merchant_or_note' => 'Move',
+            'transacted_on' => '2026-11-20',
+            ...$extra,
+        ];
+    }
+
+    public function test_transfer_charges_become_a_separate_expense_on_the_source_account(): void
+    {
+        $this->post('/transactions', $this->transfer(['fee_sen' => 150]))->assertSessionHasNoErrors();
+
+        $this->assertSame(239850, $this->account('Maybank MAE')->balance_sen);
+        $this->assertSame(30000, $this->account('Cash')->balance_sen);
+        $this->assertDatabaseHas('transactions', [
+            'type' => 'expense',
+            'account_id' => $this->account('Maybank MAE')->id,
+            'category_id' => $this->category('Bills & Utilities')->id,
+            'amount_sen' => 150,
+            'merchant_or_note' => 'Charges: Move',
+        ]);
+    }
+
+    public function test_transfer_charges_can_be_filed_under_other(): void
+    {
+        $other = Category::where('name', 'Other')->where('kind', 'expense')->sole();
+
+        $this->post('/transactions', $this->transfer(['fee_sen' => 150, 'fee_category_id' => $other->id]));
+
+        $this->assertDatabaseHas('transactions', ['category_id' => $other->id, 'amount_sen' => 150]);
+    }
+
+    public function test_zero_charges_record_only_the_transfer(): void
+    {
+        $this->post('/transactions', $this->transfer(['fee_sen' => 0]))->assertSessionHasNoErrors();
+
+        $this->assertDatabaseCount('transactions', 1);
+    }
+
+    public function test_negative_charges_reject_the_whole_transfer(): void
+    {
+        $response = $this->post('/transactions', $this->transfer(['fee_sen' => -1]));
+
+        $response->assertSessionHasErrors('fee_sen');
+        $this->assertDatabaseCount('transactions', 0);
+        $this->assertSame(250000, $this->account('Maybank MAE')->balance_sen);
+    }
+
+    public function test_unreadable_charges_explain_the_expected_format(): void
+    {
+        $response = $this->post('/transactions', $this->transfer(['fee_sen' => 'abc']));
+
+        $response->assertSessionHasErrors(['fee_sen' => 'Enter the charges as an amount such as 1.50.']);
+        $this->assertDatabaseCount('transactions', 0);
+    }
+
+    public function test_charges_are_ignored_on_an_expense(): void
+    {
+        $this->post('/transactions', [
+            ...$this->transfer(['fee_sen' => 500]),
+            'type' => 'expense',
+            'category_id' => $this->category()->id,
+        ])->assertSessionHasNoErrors();
+
+        $this->assertDatabaseCount('transactions', 1);
+        $this->assertSame(240000, $this->account('Maybank MAE')->balance_sen);
     }
 }

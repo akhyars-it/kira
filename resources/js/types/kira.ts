@@ -231,7 +231,10 @@ export type SheetState =
     | { name: 'budget'; categoryId: number | null }
     | { name: 'goal' }
     | { name: 'goal-detail'; goalId: number }
-    | { name: 'iou' }
+    | {
+          name: 'iou';
+          prefill?: { amount_rm: string; account_id: number | null; note: string };
+      }
     | { name: 'iou-settle'; iouId: number }
     | { name: 'accounts' }
     | {

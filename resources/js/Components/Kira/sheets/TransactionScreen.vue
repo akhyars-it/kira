@@ -1,13 +1,15 @@
 <script setup lang="ts">
 import type { Account, Category, PaymentMethod, TransactionType } from '@/types/kira';
 import { useForm } from '@inertiajs/vue3';
-import { computed, watch } from 'vue';
+import { ChevronRight, HandCoins, Plus } from 'lucide-vue-next';
+import { computed, ref, watch } from 'vue';
 import AccountPills from '../AccountPills.vue';
 import AmountInput from '../AmountInput.vue';
 import { paymentMethods } from '../catalog';
+import { evaluate } from '../calculator';
 import CategoryField from '../CategoryField.vue';
-import DatePills from '../DatePills.vue';
-import { parseSen, todayISO } from '../format';
+import DateStepper from '../DateStepper.vue';
+import { formatRM, optionalSen, parseSen, todayISO } from '../format';
 import FullScreen from '../FullScreen.vue';
 import PillGroup from '../PillGroup.vue';
 
@@ -18,7 +20,10 @@ const props = defineProps<{
     initialAccountId?: number | null;
 }>();
 
-const emit = defineEmits<{ close: [] }>();
+const emit = defineEmits<{
+    close: [];
+    lend: [prefill: { amount_rm: string; account_id: number | null; note: string }];
+}>();
 
 const types: Array<{ value: TransactionType; label: string }> = [
     { value: 'expense', label: 'Expense' },
@@ -44,7 +49,31 @@ const form = useForm({
     category_id: firstCategory(initialType === 'income' ? 'income' : 'expense'),
     payment_method: (initialType === 'transfer' ? 'transfer' : 'qr') as PaymentMethod,
     transacted_on: todayISO(),
+    fee_rm: '',
+    fee_category_id: null as number | null,
 });
+
+const showFee = ref(false);
+
+const feeCategories = computed(() =>
+    ['Bills & Utilities', 'Other']
+        .map((name) => props.categories.find((c) => c.kind === 'expense' && c.name === name))
+        .filter((c): c is Category => Boolean(c)),
+);
+
+form.fee_category_id = feeCategories.value[0]?.id ?? null;
+
+const sourceAccount = computed(() => props.accounts.find((a) => a.id === form.account_id));
+
+/** A sum left in the field is worked out first; an unreadable one is rejected by the server. */
+const amountSen = () => parseSen(evaluate(form.amount_rm) ?? '');
+
+const lend = () =>
+    emit('lend', {
+        amount_rm: evaluate(form.amount_rm) ?? '',
+        account_id: form.account_id,
+        note: form.merchant_or_note,
+    });
 
 const filteredCategories = computed(() =>
     props.categories.filter((category) => category.kind === form.type),
@@ -87,9 +116,12 @@ const submit = () => {
         return;
     }
 
-    form.transform(({ amount_rm, ...data }) => ({
+    form.transform(({ amount_rm, fee_rm, fee_category_id, ...data }) => ({
         ...data,
-        amount_sen: parseSen(amount_rm),
+        amount_sen: amountSen(),
+        ...(data.type === 'transfer' && showFee.value
+            ? { fee_sen: optionalSen(fee_rm), fee_category_id }
+            : {}),
         merchant_or_note: data.merchant_or_note.trim() || fallbackNote(),
         to_account_id: data.type === 'transfer' ? data.to_account_id : null,
         category_id: data.type === 'transfer' ? null : data.category_id,
@@ -111,7 +143,7 @@ const submit = () => {
         <form class="space-y-5" novalidate @submit.prevent="submit">
             <PillGroup v-model="form.type" :options="types" segmented />
 
-            <AmountInput v-model="form.amount_rm" :error="errors.amount_sen" />
+            <AmountInput v-model="form.amount_rm" :error="errors.amount_sen" calculator />
 
             <AccountPills
                 v-model="form.account_id"
@@ -119,6 +151,9 @@ const submit = () => {
                 :label="form.type === 'transfer' ? 'From' : form.type === 'income' ? 'Into account' : 'Paid from'"
                 :error="errors.account_id"
             />
+            <p v-if="form.type === 'transfer' && sourceAccount" class="!mt-1 px-1 text-xs font-semibold tabular-nums text-slate-600">
+                Balance {{ formatRM(sourceAccount.balance_sen) }}
+            </p>
 
             <AccountPills
                 v-if="form.type === 'transfer'"
@@ -137,7 +172,27 @@ const submit = () => {
 
             <PillGroup v-model="form.payment_method" :options="methods" label="Payment method" wrap />
 
-            <DatePills v-model="form.transacted_on" :error="errors.transacted_on" />
+            <section v-if="form.type === 'transfer'" class="space-y-3">
+                <button v-if="!showFee" type="button" class="btn-secondary w-full bg-white shadow-card" @click="showFee = true">
+                    <Plus class="h-4 w-4" /> Add charges or interest
+                </button>
+                <div v-else class="card space-y-3 p-4">
+                    <label class="block">
+                        <span class="section-label">Charges or interest (RM)</span>
+                        <input v-model="form.fee_rm" type="text" inputmode="decimal" placeholder="0.00" class="field mt-2 tabular-nums" />
+                        <span v-if="errors.fee_sen" class="field-error block">{{ errors.fee_sen }}</span>
+                    </label>
+                    <PillGroup
+                        v-model="form.fee_category_id"
+                        :options="feeCategories.map((c) => ({ value: c.id as number | null, label: c.name }))"
+                        label="Record charges as"
+                        wrap
+                    />
+                    <p class="text-xs text-slate-600">Recorded as a separate expense on the From account.</p>
+                </div>
+            </section>
+
+            <DateStepper v-model="form.transacted_on" :error="errors.transacted_on" />
 
             <label class="block">
                 <span class="section-label">Merchant / Note</span>
@@ -150,6 +205,17 @@ const submit = () => {
                 />
                 <span v-if="errors.merchant_or_note" class="field-error block">{{ errors.merchant_or_note }}</span>
             </label>
+            <button
+                v-if="form.type === 'expense'"
+                type="button"
+                class="card flex w-full items-center gap-3 p-4 text-left"
+                @click="lend"
+            >
+                <span class="squircle h-9 w-9 bg-[#F4F4F5]"><HandCoins class="h-4 w-4" /></span>
+                <span class="flex-1 text-sm font-semibold">Lent it to someone? Track it in Who Owes Who</span>
+                <ChevronRight class="h-4 w-4 shrink-0 text-slate-600" />
+            </button>
+
             <!-- Lets the keyboard's enter key save. -->
             <button type="submit" class="sr-only" tabindex="-1">Save</button>
         </form>

@@ -122,14 +122,16 @@ const submit = () => {
 </script>
 
 <template>
+    <!-- Sized for the 208px deck: tabs, amount, one row of choices and the action. -->
     <form
-        class="flex h-full w-full touch-pan-y flex-col gap-2 overflow-y-auto rounded-[24px] border border-white/10 p-3"
+        class="flex h-full w-full touch-pan-y flex-col gap-1.5 overflow-y-auto overscroll-contain rounded-[24px] border border-white/10 p-2.5"
         :style="cardStyle(account.card_theme)"
         novalidate
+        :aria-label="`Quick actions for ${account.name}`"
         @submit.prevent="submit"
     >
-        <div class="flex items-center gap-2">
-            <div class="card-chip grid flex-1 grid-cols-[1fr_1.35fr_1fr] gap-1 rounded-full p-1">
+        <div class="flex shrink-0 items-center gap-1.5">
+            <div class="card-chip grid flex-1 grid-cols-[1fr_1.35fr_1fr] gap-0.5 rounded-full p-0.5">
                 <button
                     v-for="tab in modes"
                     :key="tab.id"
@@ -142,17 +144,12 @@ const submit = () => {
                     {{ tab.label }}
                 </button>
             </div>
-            <button type="button" class="card-chip flex h-9 w-9 shrink-0 items-center justify-center rounded-xl" aria-label="Flip back" @click="emit('done')">
+            <button type="button" class="card-chip flex h-8 w-8 shrink-0 items-center justify-center rounded-xl" aria-label="Flip back" @click="emit('done')">
                 <RotateCw class="h-4 w-4" />
             </button>
         </div>
 
-        <p class="flex items-center gap-2 text-xs font-semibold">
-            <InstitutionLogo :code="institutionOf(account)" :size="22" />
-            <span class="truncate">{{ account.name }}</span>
-        </p>
-
-        <div v-if="mode === 'adjust'" class="grid grid-cols-2 gap-1">
+        <div v-if="mode === 'adjust'" class="grid shrink-0 grid-cols-2 gap-1">
             <button
                 v-for="option in [
                     { id: 'add' as const, label: '+ Add Money' },
@@ -160,7 +157,7 @@ const submit = () => {
                 ]"
                 :key="option.id"
                 type="button"
-                class="rounded-full py-1.5 text-xs font-bold"
+                class="rounded-full py-1 text-[11px] font-bold"
                 :class="adjustMode === option.id ? 'card-solid' : 'card-chip'"
                 :aria-pressed="adjustMode === option.id"
                 @click="adjustMode = option.id"
@@ -169,8 +166,8 @@ const submit = () => {
             </button>
         </div>
 
-        <label class="card-chip flex items-center gap-2 rounded-2xl px-3">
-            <span class="card-muted text-sm font-bold">RM</span>
+        <label class="card-chip flex shrink-0 items-center gap-2 rounded-xl px-3">
+            <span class="card-muted text-xs font-bold">RM</span>
             <input
                 v-if="isSetExact"
                 v-model="form.target_rm"
@@ -178,7 +175,7 @@ const submit = () => {
                 inputmode="decimal"
                 placeholder="New balance"
                 aria-label="New balance in ringgit"
-                class="card-input !bg-transparent !px-0 text-2xl font-bold tabular-nums"
+                class="card-input !bg-transparent !px-0 !py-1 text-lg font-bold tabular-nums"
             />
             <input
                 v-else
@@ -187,61 +184,63 @@ const submit = () => {
                 inputmode="decimal"
                 placeholder="0.00"
                 aria-label="Amount in ringgit"
-                class="card-input !bg-transparent !px-0 text-2xl font-bold tabular-nums"
+                class="card-input !bg-transparent !px-0 !py-1 text-lg font-bold tabular-nums"
             />
         </label>
 
-        <div v-if="mode === 'transfer'" class="no-scrollbar flex shrink-0 gap-2 overflow-x-auto">
+        <p v-if="error" class="shrink-0 text-[11px] font-semibold" style="color: var(--card-error)" role="alert">{{ error }}</p>
+
+        <div v-if="mode === 'transfer'" class="no-scrollbar flex shrink-0 gap-1.5 overflow-x-auto">
             <button
                 v-for="target in targets"
                 :key="target.id"
                 type="button"
-                class="flex shrink-0 items-center gap-1.5 rounded-full py-1 pl-1 pr-3 text-xs font-semibold"
+                class="flex shrink-0 items-center gap-1.5 rounded-full py-0.5 pl-0.5 pr-2.5 text-[11px] font-semibold"
                 :class="form.to_account_id === target.id ? 'card-solid' : 'card-chip'"
                 :aria-pressed="form.to_account_id === target.id"
                 @click="form.to_account_id = target.id"
             >
-                <InstitutionLogo :code="institutionOf(target)" :size="26" />
+                <InstitutionLogo :code="institutionOf(target)" :size="24" />
                 {{ target.name }}
             </button>
-            <p v-if="!targets.length" class="card-muted py-2 text-xs">Add another account first.</p>
+            <p v-if="!targets.length" class="card-muted py-1 text-[11px]">Add another account first.</p>
         </div>
 
-        <div v-else-if="!isSetExact" class="no-scrollbar flex shrink-0 gap-2 overflow-x-auto">
+        <div v-else-if="!isSetExact" class="no-scrollbar flex shrink-0 gap-1.5 overflow-x-auto">
             <button
                 v-for="category in choices"
                 :key="category.id"
                 type="button"
-                class="flex shrink-0 items-center gap-1.5 rounded-full px-3 py-2 text-xs font-semibold"
+                class="flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1.5 text-[11px] font-semibold"
                 :class="chosenCategory === category.id ? 'card-solid' : 'card-chip'"
                 :aria-pressed="chosenCategory === category.id"
                 @click="chosenCategory = category.id"
             >
-                <CategoryIcon :icon="category.icon" :name="category.name" bare class="h-3.5 w-3.5" />
+                <CategoryIcon :icon="category.icon" :name="category.name" bare class="h-3 w-3" />
                 {{ category.name }}
             </button>
         </div>
 
-        <p v-else class="card-muted text-xs">The difference is recorded in the ledger as an adjustment.</p>
+        <p v-else class="card-muted shrink-0 text-[11px]">The difference is recorded as an adjustment.</p>
 
-        <input
-            v-if="mode !== 'transfer'"
-            v-model="form.note"
-            type="text"
-            maxlength="255"
-            placeholder="Note (optional)"
-            aria-label="Note"
-            class="card-input text-sm"
-        />
-
-        <p v-if="error" class="text-xs font-semibold" style="color: var(--card-error)" role="alert">{{ error }}</p>
-
-        <button
-            type="submit"
-            class="card-solid mt-auto min-h-[40px] shrink-0 rounded-full text-sm font-bold disabled:opacity-50"
-            :disabled="form.processing || (mode === 'transfer' && !targets.length)"
-        >
-            {{ form.processing ? 'Saving…' : submitLabel }}
-        </button>
+        <div class="mt-auto flex shrink-0 gap-1.5">
+            <input
+                v-if="mode !== 'transfer'"
+                v-model="form.note"
+                type="text"
+                maxlength="255"
+                placeholder="Note"
+                aria-label="Note (optional)"
+                class="card-input flex-1 !rounded-full !py-1.5 text-xs"
+            />
+            <button
+                type="submit"
+                class="card-solid min-h-[34px] shrink-0 rounded-full px-3 text-xs font-bold disabled:opacity-50"
+                :class="mode === 'transfer' ? 'w-full' : ''"
+                :disabled="form.processing || (mode === 'transfer' && !targets.length)"
+            >
+                {{ form.processing ? 'Saving…' : submitLabel }}
+            </button>
+        </div>
     </form>
 </template>
