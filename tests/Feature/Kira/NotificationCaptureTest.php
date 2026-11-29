@@ -64,6 +64,9 @@ class NotificationCaptureTest extends KiraTestCase
     #[TestWith(["You've received RM150.00 from ALI.", 'income', 15000, 'From ALI'])]
     #[TestWith(['You have received RM 150 from ALI via DuitNow', 'income', 15000, 'From ALI'])]
     #[TestWith(['SITI has transferred RM30.00 to you.', 'income', 3000, 'From SITI'])]
+    #[TestWith(['Maybank2u: Funds Received You’ve just received RM 1.00 in your account ending ***1234. REF: 000000TNGDMY000ORM000000', 'income', 100, 'Money received'])]
+    #[TestWith(['You have just paid RM3.00.', 'expense', 300, 'Payment'])]
+    #[TestWith(['You have successfully transferred RM 1.00 to ALI BIN ABU.', 'expense', 100, 'ALI BIN ABU'])]
     #[TestWith(['Paid RM 6.50 at TEALIVE', 'expense', 650, 'TEALIVE'])]
     #[TestWith(['Received RM 20 from MEI LING', 'income', 2000, 'From MEI LING'])]
     #[TestWith(['Payment of RM12.50 to ZUS COFFEE was successful', 'expense', 1250, 'ZUS COFFEE'])]
@@ -103,6 +106,121 @@ class NotificationCaptureTest extends KiraTestCase
         $this->assertDatabaseCount('transactions', 0);
         $this->assertSame('unmatched', NotificationLog::sole()->status);
         $this->assertStringNotContainsString('482913', NotificationLog::sole()->raw_text);
+    }
+
+    public function test_a_maybank_funds_received_alert_is_recorded_as_income(): void
+    {
+        $result = app(NotificationIngestService::class)->ingest(
+            'Maybank2u: Funds Received You’ve just received RM 1.00 in your account ending ***1234.',
+            self::MAYBANK,
+            now()->getTimestampMs(),
+        );
+
+        $this->assertSame('recorded', $result['status']);
+        $transaction = Transaction::sole();
+        $this->assertSame('income', $transaction->type);
+        $this->assertSame($this->account('Maybank MAE')->id, $transaction->account_id);
+    }
+
+    #[TestWith(['Bank Islam Transaction Alert BIMB: RM1.00 received from *Maybank Berhad via DuitNow Transfer to account **1234 on 29Nov26 22:54:59.', 'income', 100, 'From Maybank Berhad'])]
+    #[TestWith(['Transfer Successful Your transfer of RM4.00 to MOHA**** BIN/********1234 on 29 Nov 2026 10:50:50 PM is successful.', 'expense', 400, 'MOHA**** BIN'])]
+    #[TestWith(['Your QR transfer of RM1.00 to MOHA**** BIN on 29 Nov 2026 11:14:04 PM is successful.', 'expense', 100, 'MOHA**** BIN'])]
+    #[TestWith(['Fund transfer of RM2.00 to SITI is successful.', 'expense', 200, 'SITI'])]
+    #[TestWith(['DuitNow transfer of RM3.00 to SITI is successful.', 'expense', 300, 'SITI'])]
+    #[TestWith(['Payment of RM4.50 to TNB was successful.', 'expense', 450, 'TNB'])]
+    #[TestWith(['You have received a transfer of RM5.00 from ALI.', 'income', 500, 'From ALI'])]
+    #[TestWith(['QR transfer of RM6.00 from ALI.', 'income', 600, 'From ALI'])]
+    public function test_bank_islam_app_alerts_go_to_the_bank_islam_account(string $text, string $type, int $amountSen, string $merchant): void
+    {
+        $bimb = Account::create(['name' => 'Savings', 'type' => 'bank', 'institution' => 'bank_islam', 'balance_sen' => 10000]);
+
+        $result = app(NotificationIngestService::class)->ingest($text, 'com.bankislam.bimbmobile', now()->getTimestampMs());
+
+        $this->assertSame('recorded', $result['status']);
+        $transaction = Transaction::sole();
+        $this->assertSame(
+            [$type, $amountSen, $merchant, $bimb->id],
+            [$transaction->type, $transaction->amount_sen, $transaction->merchant_or_note, $transaction->account_id],
+        );
+    }
+
+    public function test_a_compact_bank_islam_date_is_used_and_a_repost_is_skipped(): void
+    {
+        Account::create(['name' => 'My BIMB', 'type' => 'bank', 'balance_sen' => 0]);
+        $ingest = app(NotificationIngestService::class);
+        $text = 'BIMB: RM1.00 received from *Touch n Go eWallet via DuitNow Transfer to account **1234 on 28Nov26 00:44:26.';
+
+        $ingest->ingest($text, 'com.bankislam.bimbmobile', 1);
+        $result = $ingest->ingest($text, 'com.bankislam.bimbmobile', 9_000_000);
+
+        $this->assertSame('duplicate', $result['status']);
+        $this->assertSame('2026-11-28', Transaction::sole()->transacted_on->toDateString());
+        $this->assertSame('My BIMB', Transaction::sole()->account->name);
+    }
+
+    #[TestWith(['Maybank Payment of RM12.00 at KEDAI KOPI. Maybank MAE', 'maybank', 'card', 'KEDAI KOPI'])]
+    #[TestWith(['RM 12.00 paid at KEDAI KOPI', 'maybank', 'card', 'KEDAI KOPI'])]
+    #[TestWith(['Maybank MAE • RM 12.00', 'maybank', 'card', 'Samsung Wallet payment'])]
+    #[TestWith(['DuitNow QR Payment of RM 12.00 at KEDAI KOPI', 'maybank', 'qr', 'KEDAI KOPI'])]
+    #[TestWith(['Payment of RM12.00 at CIMB TOWER CAFE', 'maybank', 'card', 'CIMB TOWER CAFE'])]
+    #[TestWith(['CIMB Visa • RM 12.00', 'cimb', 'card', 'Samsung Wallet payment'])]
+    #[TestWith(['Payment of RM12.00 at KFC with Hong Leong Debit', 'hlb', 'card', 'KFC'])]
+    #[TestWith(['Public Bank • RM 12.00', 'public_bank', 'card', 'Samsung Wallet payment'])]
+    #[TestWith(['RHB • RM 12.00', 'rhb', 'card', 'Samsung Wallet payment'])]
+    public function test_samsung_wallet_payments_go_to_the_named_card(string $text, string $institution, string $method, string $merchant): void
+    {
+        foreach (['cimb', 'hlb', 'public_bank', 'rhb'] as $bank) {
+            Account::create(['name' => $bank, 'type' => 'bank', 'institution' => $bank, 'balance_sen' => 0]);
+        }
+
+        app(NotificationIngestService::class)->ingest($text, 'com.samsung.android.spay', 1);
+
+        $transaction = Transaction::sole();
+        $this->assertSame(
+            ['expense', 1200, $method, $merchant],
+            [$transaction->type, $transaction->amount_sen, $transaction->payment_method, $transaction->merchant_or_note],
+        );
+        $this->assertContains($transaction->account->institution, $institution === 'maybank' ? ['mae', 'maybank'] : [$institution]);
+    }
+
+    #[TestWith(['Samsung Wallet New coupon: RM5.00 off your next payment'])]
+    #[TestWith(['You earned 20 points on your RM12.00 payment'])]
+    #[TestWith(['Deals for you: payment from RM1.00'])]
+    #[TestWith(['Your boarding pass is ready. Payment RM99.00'])]
+    public function test_samsung_wallet_promotions_are_ignored(string $text): void
+    {
+        $result = app(NotificationIngestService::class)->ingest($text, 'com.samsung.android.spay', 1);
+
+        $this->assertSame('promo_ignored', $result['status']);
+        $this->assertDatabaseCount('transactions', 0);
+    }
+
+    public function test_a_samsung_wallet_alert_without_an_amount_is_left_unmatched(): void
+    {
+        $result = app(NotificationIngestService::class)
+            ->ingest('Maybank Payment completed. Tap for details.', 'com.samsung.android.spay', 1);
+
+        $this->assertSame('unparsed', $result['status']);
+        $this->assertDatabaseCount('transactions', 0);
+    }
+
+    public function test_a_wallet_card_without_an_account_is_not_charged_elsewhere(): void
+    {
+        $result = app(NotificationIngestService::class)->ingest('CIMB Visa • RM 2.00 payment', 'com.samsung.android.spay', 1);
+
+        $this->assertNotSame('recorded', $result['status']);
+    }
+
+    public function test_a_maybank_transfer_to_bank_islam_is_read(): void
+    {
+        $result = app(NotificationIngestService::class)->ingest(
+            "Maybank2u: Transfer You've transferred RM 1.00 to ALI BIN ABU's BANK ISLAM MALAYSIA account ending ****1234. REF: 000",
+            self::MAYBANK,
+            1,
+        );
+
+        $this->assertSame('recorded', $result['status']);
+        $this->assertSame($this->account('Maybank MAE')->id, Transaction::sole()->account_id);
     }
 
     public function test_reads_a_bank_islam_alert_with_its_own_date(): void

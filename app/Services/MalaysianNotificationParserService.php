@@ -11,6 +11,9 @@ class MalaysianNotificationParserService
 {
     private const AMOUNT = 'RM\s?([\d,]+(?:\.\d{1,2})?)(?!\.?\d)';
 
+    /** How an alert addresses the owner: "You've", "You have just", "You have successfully". */
+    private const YOU = 'You(?:\'ve| have)?(?:\s+(?:just|successfully))*\s+';
+
     private const MONTH = '(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*';
 
     /**
@@ -18,7 +21,7 @@ class MalaysianNotificationParserService
      * of the sentence. Full stops after common abbreviations do not end a sentence.
      */
     private const END = '(?=\s+via\s'
-        .'|\s+on\s+\d{1,2}(?:[\/\-.]\d{1,2}|(?:st|nd|rd|th)?[\s\-]'.self::MONTH.'\b)'
+        .'|\s+on\s+\d{1,2}(?:[\/\-.]\d{1,2}|(?:st|nd|rd|th)?[\s\-]'.self::MONTH.'\b|'.self::MONTH.'\d{2}\b)'
         .'|\s+at\s+\d{1,2}(?:[:.]\d{2}|\s?[AP]M\b)'
         .'|\s+(?:(?:is|was|has been)\s+)?(?:successful|successfully|completed)\b'
         .'|[!?;]'
@@ -47,7 +50,7 @@ class MalaysianNotificationParserService
         'boost' => ['name' => 'Boost', 'institutions' => ['boost'], 'mention' => '/\bBoost\b/i'],
         'grabpay' => ['name' => 'GrabPay', 'institutions' => ['grabpay'], 'mention' => '/\bGrabPay\b/i'],
         'maybank' => ['name' => 'Maybank MAE', 'institutions' => ['mae', 'maybank'], 'mention' => '/\bMaybank|\bMAE\b|\bM2U\b/i'],
-        'bank_islam' => ['name' => 'Bank Islam', 'institutions' => ['bank_islam'], 'mention' => '/\bBank Islam\b|\bBIMB\b/i'],
+        'bank_islam' => ['name' => 'Bank Islam', 'institutions' => ['bank_islam'], 'aliases' => ['bimb', 'bank islam'], 'mention' => '/\bBank Islam\b|\bBIMB\b/i'],
         // Banks without their own institution are matched by account name.
         'ambank' => ['name' => 'AmBank', 'institutions' => [], 'mention' => '/\bAmBank\b/i'],
         'alliance' => ['name' => 'Alliance Bank', 'institutions' => [], 'mention' => '/\bAlliance\b/i'],
@@ -55,6 +58,14 @@ class MalaysianNotificationParserService
     ];
 
     private const WALLETS = ['tng', 'boost', 'grabpay'];
+
+    /** Samsung Wallet pays with another bank's card, so it is not an account itself. */
+    public const SAMSUNG_WALLET = 'samsung_wallet';
+
+    /** Cards Samsung Wallet alerts are matched to by name. */
+    private const WALLET_CARDS = ['maybank', 'cimb', 'hlb', 'public_bank', 'rhb'];
+
+    private const WALLET_PROMO = '/\b(?:coupons?|vouchers?|cashback|rewards?|points|deals?|boarding pass(?:es)?)\b/i';
 
     /**
      * @return array{type: string, adjustment_flow: ?string, amount_sen: int, merchant_or_note: string,
@@ -65,22 +76,27 @@ class MalaysianNotificationParserService
     {
         $text = $this->clean($rawText);
 
-        if ($this->isPromo($text) || preg_match(self::NOT_A_PAYMENT, $text)) {
+        if ($this->isPromo($text, $package) || preg_match(self::NOT_A_PAYMENT, $text)) {
             return null;
         }
 
         $source = $this->sourceForPackage($package);
-        $found = $this->matchBankIslam($text)
-            ?? $this->matchIncoming($text)
-            ?? $this->matchReload($text, $source ?? $this->sourceMentioned($text))
-            ?? $this->matchOutgoing($text);
+        $isWallet = $source === self::SAMSUNG_WALLET;
+        $found = $isWallet
+            ? $this->matchSamsungWallet($text)
+            : $this->matchBankIslam($text)
+                ?? $this->matchIncoming($text)
+                ?? $this->matchReload($text, $source ?? $this->sourceMentioned($text))
+                ?? $this->matchOutgoing($text);
 
         if ($found === null || $found['amount_sen'] < 1) {
             return null;
         }
 
         // The sending app is certain; a bank named in the text is next; wording is a guess.
-        $suggested = $source ?? $this->sourceMentioned($text) ?? $found['usual_source'];
+        $suggested = $isWallet
+            ? $found['usual_source']
+            : $source ?? $this->sourceMentioned($text) ?? $found['usual_source'];
         $merchant = $found['merchant_or_note'];
         [$date, $time] = $this->alertTimestamp($text);
         $postedAt = $postTimeMs === null ? null : Carbon::createFromTimestampMs($postTimeMs)->setTimezone(config('app.timezone'));
@@ -104,14 +120,19 @@ class MalaysianNotificationParserService
             'suggested_institutions' => $suggested ? self::SOURCES[$suggested]['institutions'] : [],
             'transacted_on' => $transactedOn,
             'has_alert_time' => $time !== null,
-            'payment_method' => $this->paymentMethod($text, $suggested),
+            'payment_method' => $isWallet
+                ? (preg_match('/\bQR\b|DuitNow/i', $text) ? 'qr' : 'card')
+                : $this->paymentMethod($text, $suggested),
             'reference_hash' => hash('sha256', $hash),
         ];
     }
 
-    public function isPromo(string $rawText): bool
+    public function isPromo(string $rawText, ?string $package = null): bool
     {
-        return preg_match(self::PROMO, $this->clean($rawText)) === 1;
+        $text = $this->clean($rawText);
+
+        return preg_match(self::PROMO, $text) === 1
+            || ($this->sourceForPackage($package) === self::SAMSUNG_WALLET && preg_match(self::WALLET_PROMO, $text) === 1);
     }
 
     public function clean(string $rawText): string
@@ -136,6 +157,8 @@ class MalaysianNotificationParserService
         $startsSegment = fn (string $prefix) => collect($segments)->contains(fn ($segment) => str_starts_with($segment, $prefix));
 
         return match (true) {
+            $contains('samsung.android.spay') => self::SAMSUNG_WALLET,
+            $contains('bankislam', 'bimb') => 'bank_islam',
             $contains('gxbank') => 'gxbank',
             $contains('tngdigital') => 'tng',
             $contains('pbebank', 'publicbank') => 'public_bank',
@@ -145,7 +168,6 @@ class MalaysianNotificationParserService
             $contains('myboost') => 'boost',
             $contains('grabtaxi') => 'grabpay',
             $contains('maybank') || $startsSegment('m2u') || in_array('mae', $segments, true) => 'maybank',
-            $contains('bankislam') => 'bank_islam',
             $contains('ambank') => 'ambank',
             $contains('alliancebank') => 'alliance',
             $contains('rytbank') => 'ryt',
@@ -154,11 +176,13 @@ class MalaysianNotificationParserService
     }
 
     /**
-     * @return array{name: string, institutions: list<string>}|null
+     * Null for no source, and for Samsung Wallet, which has no account of its own.
+     *
+     * @return array{name: string, institutions: list<string>, aliases?: list<string>}|null
      */
     public function describeSource(?string $source): ?array
     {
-        return $source === null ? null : self::SOURCES[$source];
+        return self::SOURCES[$source ?? ''] ?? null;
     }
 
     public function sourceMentioned(string $text): ?string
@@ -175,7 +199,7 @@ class MalaysianNotificationParserService
 
     private function matchBankIslam(string $text): ?array
     {
-        $pattern = '/(?<yours>Your )?(?<kind>QR transfer|DuitNow transfer|Fund transfer|Instant transfer|Payment) of '
+        $pattern = '/(?<yours>Your )?(?<kind>QR transfer|DuitNow transfer|Fund transfer|Instant transfer|Payment|(?<=Your )transfer) of '
             .self::AMOUNT.' to (?<merchant>.+?)(?<dated> on \d{1,2}\s+[A-Za-z]{3,9}\s+\d{4}(?:\s+\d{1,2}:\d{2}(?::\d{2})?\s*(?:AM|PM)?)?)? (?:is|was) successful/i';
 
         if (! preg_match($pattern, $text, $m)) {
@@ -185,11 +209,13 @@ class MalaysianNotificationParserService
         $kind = strtolower($m['kind']);
         $isBankIslam = $m['yours'] !== '' || ($m['dated'] ?? '') !== ''
             || in_array($kind, ['qr transfer', 'duitnow transfer', 'instant transfer'], true);
+        // Drop the masked account number that can follow the name.
+        $merchant = preg_replace('/\s*\/\s*\*+\d+$/', '', $m['merchant']);
 
         return $this->found(
             'expense',
             $m[3],
-            preg_replace('/\s+via\s.*$/i', '', $m['merchant']),
+            preg_replace('/\s+via\s.*$/i', '', $merchant),
             'Payment',
             $isBankIslam ? 'bank_islam' : ($kind === 'payment' ? 'tng' : 'maybank'),
         );
@@ -203,7 +229,11 @@ class MalaysianNotificationParserService
         }
 
         $patterns = [
-            '/(?<you>You(?:\'ve| have)?\s+)?\breceived\s+'.self::AMOUNT.'(?:\s+from\s+(?<merchant>.+?)'.self::END.')?/i',
+            // "RM1.00 received from *Maybank Berhad via DuitNow"
+            '/'.self::AMOUNT.'\s+received\s+from\s+\*?(?<merchant>.+?)'.self::END.'/i',
+            // "QR transfer of RM1.00 from ALI"
+            '/\b(?:QR|DuitNow|Fund|Instant) transfer of\s+'.self::AMOUNT.'\s+from\s+\*?(?<merchant>.+?)'.self::END.'/i',
+            '/(?<you>'.self::YOU.')?\breceived\s+(?:an?\s+(?:(?:QR|DuitNow|fund|instant)\s+)?transfer\s+of\s+)?'.self::AMOUNT.'(?:\s+from\s+\*?(?<merchant>.+?)'.self::END.')?/i',
             '/\bPayment of\s+'.self::AMOUNT.'\s+(?:has been\s+)?received\s+from\s+(?<merchant>.+?)'.self::END.'/i',
         ];
 
@@ -257,7 +287,7 @@ class MalaysianNotificationParserService
         $patterns = [
             ['/\b(?:DuitNow QR\s+)?Payment of\s+'.self::AMOUNT.$merchant.'/i', 'Payment', 'tng'],
             ['/\bFund Transfer of\s+'.self::AMOUNT.$merchant.'/i', 'Fund transfer', 'maybank'],
-            ['/(?<you>\bYou(?:\'ve| have)?\s+)?\b(?:paid|transferred)\s+'.self::AMOUNT.$merchant.'/i', 'Payment', 'maybank'],
+            ['/(?<you>\b'.self::YOU.')?\b(?:paid|transferred)\s+'.self::AMOUNT.$merchant.'/i', 'Payment', 'maybank'],
         ];
 
         foreach ($patterns as [$pattern, $fallback, $usualSource]) {
@@ -276,6 +306,30 @@ class MalaysianNotificationParserService
         }
 
         return null;
+    }
+
+    /**
+     * A card or QR payment made through Samsung Wallet. The card named in the alert
+     * chooses the account, and Maybank is assumed when none is.
+     */
+    private function matchSamsungWallet(string $text): ?array
+    {
+        if (! preg_match('/'.self::AMOUNT.'/i', $text, $m)
+            || ! preg_match('/\b(?:paid|payment|purchase|transaction)\b|[•·]/iu', $text)
+            || preg_match('/\b(?:received|refund(?:ed)?|top[ -]?up|reload)\b/i', $text)) {
+            return null;
+        }
+
+        $merchant = preg_match('/\b(?:paid|payment|purchase|'.self::AMOUNT.')\s+(?:at|to)\s+(?<merchant>.+?)'.self::END.'/i', $text, $at)
+            ? $this->merchant(preg_replace('/\s+(?:with|using)\s.*$|\s*[•·|].*$/iu', '', $at['merchant']), $text)
+            : '';
+
+        // The shop's own name must not pick the card.
+        $rest = $merchant === '' ? $text : str_ireplace($merchant, '', $text);
+        $card = collect(self::WALLET_CARDS)
+            ->first(fn (string $key) => preg_match(self::SOURCES[$key]['mention'], $rest) === 1, 'maybank');
+
+        return $this->found('expense', $m[1], $merchant, 'Samsung Wallet payment', $card);
     }
 
     /**
@@ -310,7 +364,7 @@ class MalaysianNotificationParserService
      */
     private function alertTimestamp(string $text): array
     {
-        $date = '(?:(\d{1,2})\s+('.self::MONTH.')\s+(\d{4})|(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4}))';
+        $date = '(?:(\d{1,2})\s*('.self::MONTH.')\s*(\d{4}|\d{2})|(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4}))';
         $time = '(?:,?\s+(?:at\s+)?(\d{1,2}):(\d{2})(?::(\d{2}))?\s*([AP]M)?)?';
 
         if (! preg_match('/\bon\s+'.$date.$time.'/i', $text, $m)) {
@@ -319,7 +373,7 @@ class MalaysianNotificationParserService
 
         $m = array_pad($m, 11, '');
         [$day, $month, $year] = $m[1] !== ''
-            ? [(int) $m[1], (int) Carbon::parse('1 '.substr($m[2], 0, 3).' 2000')->month, (int) $m[3]]
+            ? [(int) $m[1], (int) Carbon::parse('1 '.substr($m[2], 0, 3).' 2000')->month, (int) $m[3] + (strlen($m[3]) === 2 ? 2000 : 0)]
             : [(int) $m[4], (int) $m[5], (int) $m[6]];
 
         if (! checkdate($month, $day, $year)) {

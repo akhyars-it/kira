@@ -27,7 +27,7 @@ class NotificationIngestService
         $text = $this->parser->clean($rawText);
         $log = ['package_name' => $package ?: null, 'raw_text' => $text, 'posted_at_ms' => $postTimeMs];
 
-        if ($this->parser->isPromo($text)) {
+        if ($this->parser->isPromo($text, $package)) {
             return $this->finish($log, NotificationLog::PROMO_IGNORED, 'promo_ignored', 'Promotion ignored.');
         }
 
@@ -146,8 +146,10 @@ class NotificationIngestService
         $source = $this->parser->sourceForPackage($package);
         $fromPackage = $this->parser->describeSource($source);
 
+        // Each is [column, values] matched exactly; "alias" matches part of a name.
         $candidates = [
             ['institution', $fromPackage['institutions'] ?? []],
+            ['alias', $fromPackage['aliases'] ?? []],
             ['name', array_filter([$fromPackage['name'] ?? null, $parsed['suggested_account']])],
             ['institution', $parsed['suggested_institutions']],
             // CIMB alerts fall back to Maybank when no CIMB account exists.
@@ -161,7 +163,15 @@ class NotificationIngestService
 
             $match = Account::query()
                 ->where('is_archived', false)
-                ->whereIn($column, $values)
+                ->when(
+                    $column === 'alias',
+                    fn ($query) => $query->where(function ($query) use ($values) {
+                        foreach ($values as $alias) {
+                            $query->orWhereRaw('lower(name) like ?', ["%{$alias}%"]);
+                        }
+                    }),
+                    fn ($query) => $query->whereIn($column, $values),
+                )
                 ->orderBy('sort_order')
                 ->orderBy('id')
                 ->first();

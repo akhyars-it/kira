@@ -219,6 +219,8 @@ export const goalIcons: Record<string, Component> = {
 
 /** Kept in step with MalaysianNotificationParserService::sourceForPackage(). */
 const appNames: Array<[RegExp, string]> = [
+    [/samsung\.android\.spay/, 'Samsung Wallet'],
+    [/bankislam|bimb/, 'Bank Islam'],
     [/gxbank/, 'GXBank'],
     [/tngdigital/, 'Touch ’n Go'],
     [/pbebank|publicbank/, 'Public Bank'],

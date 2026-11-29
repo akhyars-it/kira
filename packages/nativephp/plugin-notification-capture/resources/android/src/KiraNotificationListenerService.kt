@@ -22,13 +22,21 @@ class KiraNotificationListenerService : NotificationListenerService() {
         val extras = sbn.notification.extras
         fun read(key: String) = extras?.getCharSequence(key)?.toString()?.trim().orEmpty()
 
+        val title = read(Notification.EXTRA_TITLE)
+        // The expanded text is the whole alert; the short text is often cut off.
+        val body = read(Notification.EXTRA_BIG_TEXT).ifBlank { read(Notification.EXTRA_TEXT) }
+        // Samsung Wallet can name the card here. It follows the body as its own
+        // sentence, so it never runs into a merchant's name.
+        val subText = read(Notification.EXTRA_SUB_TEXT)
+        val details = when {
+            subText.isEmpty() || body.contains(subText) -> body
+            body.isEmpty() -> subText
+            body.last() in ".!?" -> "$body $subText"
+            else -> "$body. $subText"
+        }
+
         // Logged before any filtering, so a missed alert can still be traced.
-        val diagnosticId = NativeDiagnostics.append(
-            appContext,
-            sbn.packageName,
-            read(Notification.EXTRA_TITLE),
-            read(Notification.EXTRA_BIG_TEXT).ifBlank { read(Notification.EXTRA_TEXT) },
-        )
+        val diagnosticId = NativeDiagnostics.append(appContext, sbn.packageName, title, details)
 
         if (sbn.packageName == packageName || !isFinancialPackage(sbn.packageName)) {
             return
@@ -45,12 +53,7 @@ class KiraNotificationListenerService : NotificationListenerService() {
             return
         }
 
-        val title = read(Notification.EXTRA_TITLE)
-        // The expanded text is the whole alert; the short text is often cut off.
-        val body = read(Notification.EXTRA_BIG_TEXT)
-            .ifBlank { read(Notification.EXTRA_TEXT) }
-            .ifBlank { read(Notification.EXTRA_SUB_TEXT) }
-        val combined = listOf(title, body)
+        val combined = listOf(title, details)
             .filter { it.isNotEmpty() }
             .joinToString(" ")
             .trim()
@@ -146,11 +149,13 @@ class KiraNotificationListenerService : NotificationListenerService() {
             "my.com.tngdigital.ewallet",
             "com.maybank2u.life",
             "com.cimbmalaysia",
+            "com.bankislam.bimbmobile",
+            "com.samsung.android.spay",
         )
 
         private val PACKAGE_KEYWORDS = listOf(
             "maybank", "tngdigital", "cimb", "gxbank", "pbebank", "rhbgroup", "hongleong",
-            "ambank", "alliancebank", "rytbank", "myboost", "grabtaxi",
+            "ambank", "alliancebank", "rytbank", "myboost", "grabtaxi", "bimb", "bankislam",
         )
 
         // Too short to match anywhere in a name, so they must start a segment.
@@ -164,7 +169,8 @@ class KiraNotificationListenerService : NotificationListenerService() {
         fun isFinancialPackage(name: String): Boolean {
             val lower = name.lowercase()
 
-            if (lower in ALLOWED_PACKAGES) {
+            // Checked before the system prefixes, which would exclude Samsung's wallet.
+            if (lower in ALLOWED_PACKAGES || lower.contains("samsung.android.spay")) {
                 return true
             }
 

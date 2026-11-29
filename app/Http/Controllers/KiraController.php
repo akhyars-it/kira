@@ -384,7 +384,7 @@ class KiraController extends Controller
             'package' => ['nullable', 'string', 'max:255'],
         ]);
 
-        if ($parser->isPromo($data['raw_text'])) {
+        if ($parser->isPromo($data['raw_text'], $data['package'] ?? null)) {
             return back()->withErrors([
                 'raw_text' => 'This looks like a promotion, so nothing was recorded.',
             ]);
