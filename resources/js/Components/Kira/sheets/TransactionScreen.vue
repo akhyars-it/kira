@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { Account, Category, PaymentMethod, TransactionType } from '@/types/kira';
+import type { Account, Category, ExpensePrefill, PaymentMethod, TransactionType } from '@/types/kira';
 import { useForm } from '@inertiajs/vue3';
 import { ChevronRight, HandCoins, Plus } from 'lucide-vue-next';
 import { computed, ref, watch } from 'vue';
@@ -18,6 +18,8 @@ const props = defineProps<{
     categories: Category[];
     initialType?: TransactionType;
     initialAccountId?: number | null;
+    /** From a captured alert: only the amount and merchant are left to type. */
+    prefill?: ExpensePrefill;
 }>();
 
 const emit = defineEmits<{
@@ -47,8 +49,9 @@ const form = useForm({
     account_id: props.initialAccountId ?? props.accounts[0]?.id ?? null,
     to_account_id: null as number | null,
     category_id: firstCategory(initialType === 'income' ? 'income' : 'expense'),
-    payment_method: (initialType === 'transfer' ? 'transfer' : 'qr') as PaymentMethod,
-    transacted_on: todayISO(),
+    payment_method:
+        props.prefill?.paymentMethod ?? ((initialType === 'transfer' ? 'transfer' : 'qr') as PaymentMethod),
+    transacted_on: props.prefill?.date ?? todayISO(),
     fee_rm: '',
     fee_category_id: null as number | null,
 });
@@ -119,6 +122,10 @@ const submit = () => {
     form.transform(({ amount_rm, fee_rm, fee_category_id, ...data }) => ({
         ...data,
         amount_sen: amountSen(),
+        // Only an expense answers a payment alert.
+        ...(props.prefill?.logId && data.type === 'expense'
+            ? { notification_log_id: props.prefill.logId }
+            : {}),
         ...(data.type === 'transfer' && showFee.value
             ? { fee_sen: optionalSen(fee_rm), fee_category_id }
             : {}),
@@ -143,7 +150,7 @@ const submit = () => {
         <form class="space-y-5" novalidate @submit.prevent="submit">
             <PillGroup v-model="form.type" :options="types" segmented />
 
-            <AmountInput v-model="form.amount_rm" :error="errors.amount_sen" calculator />
+            <AmountInput v-model="form.amount_rm" :error="errors.amount_sen" calculator :focus-on-open="Boolean(prefill)" />
 
             <AccountPills
                 v-model="form.account_id"

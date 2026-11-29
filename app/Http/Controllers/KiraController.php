@@ -161,6 +161,8 @@ class KiraController extends Controller
             'merchant_or_note' => ['required', 'string', 'max:255'],
             'transacted_on' => ['required', 'date'],
             'payment_method' => ['sometimes', 'required', Rule::in(Transaction::PAYMENT_METHODS)],
+            // The captured alert this entry answers, so it is not offered again.
+            'notification_log_id' => ['nullable', 'integer'],
             // Charges or interest taken from the source account on top of a transfer.
             'fee_sen' => ['exclude_unless:type,transfer', 'nullable', 'integer', 'min:0'],
             'fee_category_id' => [
@@ -183,9 +185,17 @@ class KiraController extends Controller
 
         $feeSen = (int) ($data['fee_sen'] ?? 0);
         $feeCategoryId = $data['fee_category_id'] ?? null;
-        unset($data['fee_sen'], $data['fee_category_id']);
+        $logId = $data['notification_log_id'] ?? null;
+        unset($data['fee_sen'], $data['fee_category_id'], $data['notification_log_id']);
 
-        DB::transaction(function () use ($data, $ledger, $feeSen, $feeCategoryId) {
+        DB::transaction(function () use ($data, $ledger, $feeSen, $feeCategoryId, $logId) {
+            if ($logId !== null) {
+                NotificationLog::whereKey($logId)
+                    // Wallet alerts captured by older versions are still "unmatched".
+                    ->whereIn('status', [NotificationLog::NEEDS_AMOUNT, NotificationLog::UNMATCHED])
+                    ->update(['status' => NotificationLog::RECORDED, 'amount_sen' => $data['amount_sen']]);
+            }
+
             $ledger->record([
                 ...$data,
                 'source' => 'manual',
@@ -722,7 +732,7 @@ class KiraController extends Controller
 
         $status = match ($result['status']) {
             'recorded' => 201,
-            'duplicate', 'unparsed', 'promo_ignored', 'no_account' => 200,
+            'duplicate', 'unparsed', 'promo_ignored', 'no_account', 'needs_amount' => 200,
             default => 422,
         };
 

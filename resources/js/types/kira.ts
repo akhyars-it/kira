@@ -198,7 +198,17 @@ export interface ImportBatchItem {
     created_at: string;
 }
 
-export type CaptureLogStatus = 'recorded' | 'duplicate' | 'unmatched' | 'promo_ignored';
+export type CaptureLogStatus = 'recorded' | 'duplicate' | 'unmatched' | 'promo_ignored' | 'needs_amount';
+
+/** What a captured alert already tells us about the expense it announces. */
+export interface ExpensePrefill {
+    accountId: number;
+    paymentMethod: PaymentMethod;
+    /** YYYY-MM-DD. */
+    date: string;
+    /** The captured alert to mark as recorded, when there is one. */
+    logId: number | null;
+}
 
 export interface NotificationLogItem {
     id: number;
@@ -212,6 +222,8 @@ export interface NotificationLogItem {
 
 export interface NativeDiagnostic {
     id: string;
+    /** YYYY-MM-DD; empty on entries logged by an older version. */
+    date: string;
     /** Local time on the phone, as HH:mm:ss. */
     time: string;
     package_name: string;
@@ -247,7 +259,7 @@ export type TabId = 'home' | 'ledger' | 'plans' | 'tools';
 
 export type SheetState =
     | { name: 'quick' }
-    | { name: 'transaction'; type?: TransactionType; accountId?: number | null }
+    | { name: 'transaction'; type?: TransactionType; accountId?: number | null; prefill?: ExpensePrefill }
     | { name: 'parse'; prefill?: { raw_text: string; package: string | null } }
     | { name: 'csv' }
     | { name: 'payment' }

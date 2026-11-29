@@ -49,9 +49,11 @@ object NativeDiagnostics {
                 return masked.take(limit)
             }
 
+            val now = Date()
             val entry = JSONObject()
                 .put("id", id)
-                .put("time", SimpleDateFormat("HH:mm:ss", Locale.US).format(Date()))
+                .put("date", SimpleDateFormat("yyyy-MM-dd", Locale.US).format(now))
+                .put("time", SimpleDateFormat("HH:mm:ss", Locale.US).format(now))
                 .put("package_name", packageName)
                 .put("title", clean(title, TITLE_LIMIT))
                 .put("text", clean(text, TEXT_LIMIT))
@@ -107,7 +109,7 @@ object NativeDiagnostics {
             result = (0 until entries.length()).map { index ->
                 val entry = entries.getJSONObject(index)
 
-                listOf("id", "time", "package_name", "title", "text", "stage")
+                listOf("id", "date", "time", "package_name", "title", "text", "stage")
                     .associateWith { entry.optString(it) }
             }
         }

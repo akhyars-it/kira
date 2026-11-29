@@ -34,7 +34,7 @@ class NotificationIngestService
         $parsed = $this->parser->parse($text, $package, $postTimeMs);
 
         if ($parsed === null) {
-            return $this->finish($log, NotificationLog::UNMATCHED, 'unparsed', 'Could not parse notification text.');
+            return $this->ingestWithoutAmount($log, $text, $package, $postTimeMs);
         }
 
         $log['amount_sen'] = $parsed['amount_sen'];
@@ -58,6 +58,42 @@ class NotificationIngestService
             ...$this->finish($log, NotificationLog::RECORDED, 'recorded', 'Notification recorded.'),
             'transaction_id' => $transaction->id,
         ];
+    }
+
+    /**
+     * Nothing can be recorded without an amount. A recognised payment is flagged with
+     * its account so the owner can enter it in one step.
+     *
+     * @param  array<string, mixed>  $log
+     * @return array{status: string, message: string}
+     */
+    private function ingestWithoutAmount(array $log, string $text, ?string $package, ?int $postTimeMs): array
+    {
+        $payment = $this->parser->paymentWithoutAmount($text, $package);
+
+        if ($payment !== null && $postTimeMs !== null && $this->isRepost($text, $package, $postTimeMs)) {
+            return $this->finish($log, NotificationLog::DUPLICATE, 'duplicate', 'Duplicate notification skipped.');
+        }
+
+        $account = $payment === null ? null : $this->resolveAccount($payment, $package);
+
+        if ($account === null) {
+            return $this->finish($log, NotificationLog::UNMATCHED, 'unparsed', 'Could not parse notification text.');
+        }
+
+        $log['matched_account'] = $account->name;
+
+        return $this->finish($log, NotificationLog::NEEDS_AMOUNT, 'needs_amount', 'Payment seen. Enter its amount.');
+    }
+
+    private function isRepost(string $text, ?string $package, int $postTimeMs): bool
+    {
+        return NotificationLog::query()
+            ->whereIn('status', [NotificationLog::RECORDED, NotificationLog::NEEDS_AMOUNT])
+            ->where('package_name', $package)
+            ->where('raw_text', $text)
+            ->whereBetween('posted_at_ms', [$postTimeMs - self::REPOST_WINDOW_MS, $postTimeMs + self::REPOST_WINDOW_MS])
+            ->exists();
     }
 
     /**
@@ -94,12 +130,7 @@ class NotificationIngestService
         }
 
         if ($postTimeMs !== null) {
-            return NotificationLog::query()
-                ->where('status', NotificationLog::RECORDED)
-                ->where('package_name', $package)
-                ->where('raw_text', $text)
-                ->whereBetween('posted_at_ms', [$postTimeMs - self::REPOST_WINDOW_MS, $postTimeMs + self::REPOST_WINDOW_MS])
-                ->exists();
+            return $this->isRepost($text, $package, $postTimeMs);
         }
 
         // Pasted text with no time of its own cannot be told apart from an alert that

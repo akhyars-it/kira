@@ -195,13 +195,63 @@ class NotificationCaptureTest extends KiraTestCase
         $this->assertDatabaseCount('transactions', 0);
     }
 
-    public function test_a_samsung_wallet_alert_without_an_amount_is_left_unmatched(): void
+    public function test_a_samsung_wallet_payment_without_an_amount_is_tagged_with_its_account(): void
     {
-        $result = app(NotificationIngestService::class)
-            ->ingest('Maybank Payment completed. Tap for details.', 'com.samsung.android.spay', 1);
+        $this->postJson('/native/notification-capture', [
+            'raw_text' => 'Payment completed. Tap for details. (Maybank)',
+            'package' => 'com.samsung.android.spay',
+            'post_time' => 1,
+        ])->assertOk()->assertJsonPath('status', 'needs_amount');
+
+        $this->assertDatabaseCount('transactions', 0);
+        $this->assertDatabaseHas('notification_logs', [
+            'status' => 'needs_amount',
+            'matched_account' => 'Maybank MAE',
+            'amount_sen' => null,
+        ]);
+    }
+
+    public function test_a_reposted_wallet_payment_is_offered_once(): void
+    {
+        $ingest = app(NotificationIngestService::class);
+        $text = 'Maybank Payment completed. Tap for details.';
+        $ingest->ingest($text, 'com.samsung.android.spay', 1000);
+
+        $this->assertSame('duplicate', $ingest->ingest($text, 'com.samsung.android.spay', 3000)['status']);
+        $this->assertSame('needs_amount', $ingest->ingest($text, 'com.samsung.android.spay', 90_000)['status']);
+    }
+
+    #[TestWith(['CIMB Payment completed. Tap for details.'])]
+    #[TestWith(['Maybank Add a payment card to get started.'])]
+    #[TestWith(['Maybank Payment declined. Tap for details.'])]
+    public function test_other_wallet_alerts_without_an_amount_stay_unmatched(string $text): void
+    {
+        $result = app(NotificationIngestService::class)->ingest($text, 'com.samsung.android.spay', 1);
 
         $this->assertSame('unparsed', $result['status']);
-        $this->assertDatabaseCount('transactions', 0);
+        $this->assertSame('unmatched', NotificationLog::sole()->status);
+    }
+
+    #[TestWith(['needs_amount'])]
+    #[TestWith(['unmatched'])]
+    public function test_entering_the_expense_marks_the_alert_as_recorded(string $status): void
+    {
+        app(NotificationIngestService::class)->ingest('Maybank Payment completed. Tap for details.', 'com.samsung.android.spay', 1);
+        NotificationLog::query()->update(['status' => $status]);
+
+        $this->post('/transactions', [
+            'type' => 'expense',
+            'account_id' => $this->account('Maybank MAE')->id,
+            'category_id' => $this->category()->id,
+            'amount_sen' => 1250,
+            'merchant_or_note' => 'Kedai',
+            'transacted_on' => now()->toDateString(),
+            'payment_method' => 'qr',
+            'notification_log_id' => NotificationLog::sole()->id,
+        ])->assertSessionHasNoErrors();
+
+        $this->assertDatabaseHas('notification_logs', ['status' => 'recorded', 'amount_sen' => 1250]);
+        $this->assertDatabaseCount('transactions', 1);
     }
 
     public function test_a_wallet_card_without_an_account_is_not_charged_elsewhere(): void

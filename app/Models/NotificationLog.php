@@ -19,6 +19,9 @@ class NotificationLog extends Model
 
     public const PROMO_IGNORED = 'promo_ignored';
 
+    /** A payment whose alert did not say how much; the owner types it in. */
+    public const NEEDS_AMOUNT = 'needs_amount';
+
     /** Only the newest rows are kept. */
     public const KEEP = 30;
 

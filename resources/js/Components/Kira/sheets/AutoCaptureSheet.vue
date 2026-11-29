@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import type { CaptureLogStatus, NotificationLogItem } from '@/types/kira';
+import type { Account, CaptureLogStatus, ExpensePrefill, NotificationLogItem } from '@/types/kira';
 import { router } from '@inertiajs/vue3';
-import { onMounted, ref } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import {
     captureStatus,
     clearDiagnostics,
@@ -12,10 +12,30 @@ import {
 import BottomSheet from '../BottomSheet.vue';
 import { appLabel } from '../catalog';
 import { formatRM, timestampLabel } from '../format';
+import { shortcutForEvent, shortcutForLog } from '../walletAlerts';
 
-const props = defineProps<{ isNativeAndroid: boolean; logs: NotificationLogItem[] }>();
+const props = defineProps<{
+    isNativeAndroid: boolean;
+    logs: NotificationLogItem[];
+    accounts: Account[];
+}>();
 
-const emit = defineEmits<{ close: []; paste: [log?: NotificationLogItem] }>();
+const emit = defineEmits<{
+    close: [];
+    paste: [log?: NotificationLogItem];
+    expense: [prefill: ExpensePrefill];
+}>();
+
+const captured = computed(() =>
+    props.logs.map((log) => ({ ...log, shortcut: shortcutForLog(log, props.accounts) })),
+);
+
+const events = computed(() =>
+    nativeDiagnostics.value.map((event) => ({
+        ...event,
+        shortcut: shortcutForEvent(event, props.logs, props.accounts),
+    })),
+);
 
 const hint = ref('');
 const busy = ref(false);
@@ -25,6 +45,7 @@ const statuses: Record<CaptureLogStatus, { label: string; tone: string }> = {
     duplicate: { label: 'Duplicate', tone: 'bg-tile text-slate-700' },
     unmatched: { label: 'Unmatched', tone: 'bg-amber-100 text-amber-900' },
     promo_ignored: { label: 'Promo Ignored', tone: 'bg-tile text-slate-700' },
+    needs_amount: { label: 'Needs Amount', tone: 'bg-amber-100 text-amber-900' },
 };
 
 const stageTone = (stage: string) => {
@@ -111,7 +132,7 @@ if (props.isNativeAndroid) {
             </p>
             <!-- Scrolls on its own so the captured alerts below stay within reach. -->
             <ul v-else class="mt-1 max-h-72 space-y-2 overflow-y-auto">
-                <li v-for="event in nativeDiagnostics" :key="event.id" class="rounded-2xl bg-canvas p-3">
+                <li v-for="event in events" :key="event.id" class="rounded-2xl bg-canvas p-3">
                     <div class="flex items-start justify-between gap-2">
                         <span class="min-w-0 break-all font-mono text-[11px] font-semibold">{{ event.package_name }}</span>
                         <time class="shrink-0 text-[11px] tabular-nums text-slate-600">{{ event.time }}</time>
@@ -121,6 +142,15 @@ if (props.isNativeAndroid) {
                     </span>
                     <p v-if="event.title" class="mt-1.5 break-words text-xs font-semibold">{{ event.title }}</p>
                     <p v-if="event.text" class="mt-0.5 break-words text-xs text-slate-600">{{ event.text }}</p>
+                    <p v-if="event.shortcut === 'logged'" class="mt-2 text-xs font-semibold text-emerald-800">Expense logged</p>
+                    <button
+                        v-else-if="event.shortcut"
+                        type="button"
+                        class="btn-primary mt-2 w-full"
+                        @click="emit('expense', event.shortcut.prefill)"
+                    >
+                        Log {{ event.shortcut.accountName }} Expense
+                    </button>
                 </li>
             </ul>
         </section>
@@ -134,7 +164,7 @@ if (props.isNativeAndroid) {
                 Nothing captured yet. The last 30 alerts from banking apps appear here.
             </p>
             <ul v-else class="mt-1 space-y-2">
-                <li v-for="log in logs" :key="log.id" class="rounded-2xl bg-canvas p-3">
+                <li v-for="log in captured" :key="log.id" class="rounded-2xl bg-canvas p-3">
                     <div class="flex items-center gap-2">
                         <span class="truncate rounded-md bg-[#09090B] px-1.5 py-0.5 text-[10px] font-semibold text-white" :title="log.package_name ?? undefined">
                             {{ appLabel(log.package_name) }}
@@ -151,7 +181,15 @@ if (props.isNativeAndroid) {
                         {{ formatRM(log.amount_sen) }} · {{ log.matched_account }}
                     </p>
                     <button
-                        v-if="log.status === 'unmatched'"
+                        v-if="log.shortcut"
+                        type="button"
+                        class="btn-primary mt-2 w-full"
+                        @click="emit('expense', log.shortcut.prefill)"
+                    >
+                        Log {{ log.shortcut.accountName }} Expense
+                    </button>
+                    <button
+                        v-else-if="log.status === 'unmatched'"
                         type="button"
                         class="btn-secondary mt-2 w-full bg-white"
                         @click="emit('paste', log)"

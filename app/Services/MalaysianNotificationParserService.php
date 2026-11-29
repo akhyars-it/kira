@@ -127,6 +127,37 @@ class MalaysianNotificationParserService
         ];
     }
 
+    /**
+     * The account behind a payment alert that gives no amount, such as Samsung
+     * Wallet's "Payment completed. Tap for details.". Null for any other alert.
+     *
+     * @return array{suggested_account: string, suggested_institutions: list<string>}|null
+     */
+    public function paymentWithoutAmount(string $rawText, ?string $package = null): ?array
+    {
+        $text = $this->clean($rawText);
+
+        if (preg_match('/'.self::AMOUNT.'/i', $text) || preg_match(self::NOT_A_PAYMENT, $text)) {
+            return null;
+        }
+
+        $source = $this->sourceForPackage($package);
+        $isWallet = $source === self::SAMSUNG_WALLET;
+        $isPayment = stripos($text, 'Payment completed. Tap for details.') !== false
+            || ($isWallet && preg_match('/\b(?:paid|payment (?:completed|successful|made)|(?:purchase|transaction) (?:completed|successful))\b/i', $text));
+
+        if (! $isPayment) {
+            return null;
+        }
+
+        $card = $isWallet ? $this->walletCard($text) : ($source ?? $this->sourceMentioned($text) ?? 'maybank');
+
+        return [
+            'suggested_account' => self::SOURCES[$card]['name'],
+            'suggested_institutions' => self::SOURCES[$card]['institutions'],
+        ];
+    }
+
     public function isPromo(string $rawText, ?string $package = null): bool
     {
         $text = $this->clean($rawText);
@@ -326,10 +357,15 @@ class MalaysianNotificationParserService
 
         // The shop's own name must not pick the card.
         $rest = $merchant === '' ? $text : str_ireplace($merchant, '', $text);
-        $card = collect(self::WALLET_CARDS)
-            ->first(fn (string $key) => preg_match(self::SOURCES[$key]['mention'], $rest) === 1, 'maybank');
 
-        return $this->found('expense', $m[1], $merchant, 'Samsung Wallet payment', $card);
+        return $this->found('expense', $m[1], $merchant, 'Samsung Wallet payment', $this->walletCard($rest));
+    }
+
+    /** The card a Samsung Wallet alert names, assuming Maybank when it names none. */
+    private function walletCard(string $text): string
+    {
+        return collect(self::WALLET_CARDS)
+            ->first(fn (string $key) => preg_match(self::SOURCES[$key]['mention'], $text) === 1, 'maybank');
     }
 
     /**

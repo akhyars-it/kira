@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { Calculator } from 'lucide-vue-next';
-import { ref } from 'vue';
+import { onMounted, ref } from 'vue';
 import { evaluate, OPERATORS, type Operator } from './calculator';
 
-defineProps<{
+const props = defineProps<{
+    /** Puts the cursor in the field as soon as it appears. */
+    focusOnOpen?: boolean;
     label?: string;
     error?: string;
     /** Offers a keypad strip for adding up split items. */
@@ -15,6 +17,12 @@ const model = defineModel<string>({ required: true });
 const input = ref<HTMLInputElement | null>(null);
 const open = ref(false);
 const problem = ref('');
+
+onMounted(() => {
+    if (props.focusOnOpen) {
+        input.value?.focus({ preventScroll: true });
+    }
+});
 
 const append = (operator: Operator) => {
     problem.value = '';
