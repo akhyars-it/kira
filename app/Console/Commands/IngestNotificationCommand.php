@@ -12,7 +12,8 @@ class IngestNotificationCommand extends Command
      */
     protected $signature = 'kira:ingest-notification
                             {payload : Base64-encoded notification text}
-                            {--package= : Source Android package name}';
+                            {--package= : Source Android package name}
+                            {--post-time= : When Android posted it, in milliseconds}';
 
     /**
      * @var string
@@ -29,7 +30,15 @@ class IngestNotificationCommand extends Command
             return self::FAILURE;
         }
 
-        $result = $ingest->ingest($decoded, $this->option('package'));
+        // The Android shell passes quoted values; a direct caller may not strip them.
+        $package = trim((string) $this->option('package'), '"\' ');
+        $postTime = trim((string) $this->option('post-time'), '"\' ');
+
+        $result = $ingest->ingest(
+            $decoded,
+            $package === '' ? null : $package,
+            ctype_digit($postTime) && $postTime !== '0' ? (int) $postTime : null,
+        );
 
         $this->line(json_encode($result));
 

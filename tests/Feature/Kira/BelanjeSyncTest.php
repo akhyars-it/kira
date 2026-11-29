@@ -18,8 +18,9 @@ class BelanjeSyncTest extends KiraTestCase
         $this->assertSame([
             'Food & Dining', 'Transport', 'Shopping', 'Bills & Utilities', 'Health', 'Entertainment',
             'Education', 'Gift', 'Groceries', 'Rent', 'Subscription', 'Travel', 'Loans & BNPL', 'Other',
+            'Uncategorised',
         ], $names('expense'));
-        $this->assertSame(['Salary', 'Freelance', 'Investment', 'Other'], $names('income'));
+        $this->assertSame(['Salary', 'Freelance', 'Investment', 'Other', 'Uncategorised'], $names('income'));
         $this->assertSame('heart-pulse', $this->category('Health')->icon);
     }
 
@@ -51,7 +52,7 @@ class BelanjeSyncTest extends KiraTestCase
 
         $this->assertModelMissing($unused);
         $this->assertModelExists($used);
-        $this->assertDatabaseCount('categories', 19);
+        $this->assertDatabaseCount('categories', 21);
     }
 
     #[TestWith(['versa'])]

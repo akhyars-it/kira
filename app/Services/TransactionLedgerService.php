@@ -7,6 +7,7 @@ use App\Models\Iou;
 use App\Models\RecurringCommitment;
 use App\Models\SavingsGoal;
 use App\Models\Transaction;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 
 class TransactionLedgerService
@@ -23,22 +24,17 @@ class TransactionLedgerService
             $amountSen = (int) $data['amount_sen'];
             $account = Account::lockForUpdate()->findOrFail($data['account_id']);
 
-            if ($data['type'] === 'expense') {
-                $account->decrement('balance_sen', $amountSen);
-            } elseif ($data['type'] === 'income') {
-                $account->increment('balance_sen', $amountSen);
-            } elseif ($data['type'] === 'transfer' && empty($data['to_account_id']) && ! empty($data['iou_id'])) {
+            if ($data['type'] === 'transfer' && empty($data['to_account_id']) && ! empty($data['iou_id'])) {
                 $iou = Iou::lockForUpdate()->findOrFail($data['iou_id']);
                 $data['iou_flow'] = Iou::flowFor(
                     $data['iou_direction'] ?? $iou->direction,
                     ! empty($data['iou_settlement']),
                 );
-                $this->moveForIou($account, $data['iou_flow'], $amountSen);
             } elseif ($data['type'] === 'transfer') {
-                $toAccount = Account::lockForUpdate()->findOrFail($data['to_account_id']);
-                $account->decrement('balance_sen', $amountSen);
-                $toAccount->increment('balance_sen', $amountSen);
+                Account::lockForUpdate()->findOrFail($data['to_account_id']);
             }
+
+            $this->moveBalances($account, $data, $amountSen);
 
             // These only steer the branch above; they are not columns.
             unset($data['iou_direction'], $data['iou_settlement']);
@@ -134,22 +130,7 @@ class TransactionLedgerService
             $amountSen = $transaction->amount_sen;
             $account = Account::lockForUpdate()->findOrFail($transaction->account_id);
 
-            if ($transaction->type === 'expense') {
-                $account->increment('balance_sen', $amountSen);
-            } elseif ($transaction->type === 'income') {
-                $account->decrement('balance_sen', $amountSen);
-            } elseif ($transaction->iou_flow !== null) {
-                $opposite = $transaction->iou_flow === Transaction::IOU_IN ? Transaction::IOU_OUT : Transaction::IOU_IN;
-                $this->moveForIou($account, $opposite, $amountSen);
-            } elseif ($transaction->type === 'transfer') {
-                $account->increment('balance_sen', $amountSen);
-
-                if ($transaction->to_account_id !== null) {
-                    Account::lockForUpdate()
-                        ->findOrFail($transaction->to_account_id)
-                        ->decrement('balance_sen', $amountSen);
-                }
-            }
+            $this->moveBalances($account, $transaction->getAttributes(), -$amountSen);
 
             $commitmentId = $transaction->recurring_commitment_id;
             $goalId = $transaction->savings_goal_id;
@@ -171,7 +152,51 @@ class TransactionLedgerService
     }
 
     /**
-     * Bring an account to a target balance by recording the difference in the ledger.
+     * Correct an entry in place: its old effect on balances, goals and instalments is
+     * undone and the new one applied. The type and every link stay as they were.
+     *
+     * @param  array<string, mixed>  $changes
+     */
+    public function update(Transaction $tx, array $changes): Transaction
+    {
+        return DB::transaction(function () use ($tx, $changes) {
+            $transaction = Transaction::lockForUpdate()->findOrFail($tx->id);
+            $oldAmountSen = $transaction->amount_sen;
+            $oldDate = $transaction->transacted_on->toDateString();
+
+            $this->moveBalances(
+                Account::lockForUpdate()->findOrFail($transaction->account_id),
+                $transaction->getAttributes(),
+                -$oldAmountSen,
+            );
+
+            $transaction->fill(Arr::except($changes, ['type', 'iou_id', 'iou_flow', 'adjustment_flow']));
+
+            $this->moveBalances(
+                Account::lockForUpdate()->findOrFail($transaction->account_id),
+                $transaction->getAttributes(),
+                $transaction->amount_sen,
+            );
+
+            $transaction->save();
+
+            $differenceSen = $transaction->amount_sen - $oldAmountSen;
+
+            if ($transaction->savings_goal_id !== null && $differenceSen !== 0) {
+                SavingsGoal::lockForUpdate()->find($transaction->savings_goal_id)?->applyContribution($differenceSen);
+            }
+
+            if ($transaction->recurring_commitment_id !== null) {
+                $this->correctInstalment($transaction, $differenceSen, $oldDate);
+            }
+
+            return $transaction;
+        });
+    }
+
+    /**
+     * Bring an account to a target balance by recording the difference in the ledger as
+     * an adjustment, which is neither income nor spending.
      */
     public function adjustBalance(Account $account, int $targetSen, ?string $note = null): ?Transaction
     {
@@ -183,7 +208,8 @@ class TransactionLedgerService
             }
 
             return $this->record([
-                'type' => $deltaSen > 0 ? 'income' : 'expense',
+                'type' => 'adjustment',
+                'adjustment_flow' => $deltaSen > 0 ? Transaction::IOU_IN : Transaction::IOU_OUT,
                 'account_id' => $account->id,
                 'category_id' => null,
                 'amount_sen' => abs($deltaSen),
@@ -195,11 +221,42 @@ class TransactionLedgerService
         });
     }
 
-    private function moveForIou(Account $account, string $flow, int $amountSen): void
+    /**
+     * Apply an entry to its account balances. A negative amount undoes it.
+     *
+     * @param  array<string, mixed>  $entry
+     */
+    private function moveBalances(Account $account, array $entry, int $amountSen): void
     {
-        $flow === Transaction::IOU_IN
+        $flow = $entry['iou_flow'] ?? $entry['adjustment_flow'] ?? null;
+        $arrives = $entry['type'] === 'income' || $flow === Transaction::IOU_IN;
+
+        $arrives
             ? $account->increment('balance_sen', $amountSen)
             : $account->decrement('balance_sen', $amountSen);
+
+        if ($entry['type'] === 'transfer' && $flow === null && ! empty($entry['to_account_id'])) {
+            Account::lockForUpdate()->findOrFail($entry['to_account_id'])->increment('balance_sen', $amountSen);
+        }
+    }
+
+    private function correctInstalment(Transaction $transaction, int $differenceSen, string $oldDate): void
+    {
+        $commitment = RecurringCommitment::lockForUpdate()->find($transaction->recurring_commitment_id);
+
+        if ($commitment === null) {
+            return;
+        }
+
+        if ($commitment->remaining_balance_sen !== null) {
+            $commitment->remaining_balance_sen -= $differenceSen;
+        }
+
+        if ($commitment->last_paid_date?->toDateString() === $oldDate) {
+            $commitment->last_paid_date = $commitment->transactions()->max('transacted_on');
+        }
+
+        $commitment->save();
     }
 
     /**

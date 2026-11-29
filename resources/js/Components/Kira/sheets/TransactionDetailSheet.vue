@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { TransactionItem } from '@/types/kira';
 import { router } from '@inertiajs/vue3';
-import { Trash2 } from 'lucide-vue-next';
+import { Pencil, Trash2 } from 'lucide-vue-next';
 import { ref } from 'vue';
 import BottomSheet from '../BottomSheet.vue';
 import { paymentMethods, sourceLabels } from '../catalog';
@@ -9,7 +9,7 @@ import { dateLabel, signedAmount } from '../format';
 
 const props = defineProps<{ transaction: TransactionItem }>();
 
-const emit = defineEmits<{ close: [] }>();
+const emit = defineEmits<{ close: []; edit: [] }>();
 
 const confirming = ref(false);
 const processing = ref(false);
@@ -38,7 +38,7 @@ const remove = () => {
         <dl class="mt-4 divide-y divide-slate-100 rounded-2xl bg-canvas px-4 text-sm">
             <div
                 v-for="row in [
-                    { label: 'Type', value: transaction.iou_flow ? 'IOU transfer' : transaction.type },
+                    { label: 'Type', value: transaction.iou_flow ? 'IOU transfer' : transaction.type === 'adjustment' ? 'Balance adjustment' : transaction.type },
                     { label: 'Date', value: dateLabel(transaction.transacted_on) },
                     { label: transaction.type === 'transfer' && !transaction.iou_flow ? 'From' : 'Account', value: transaction.account?.name },
                     { label: 'To', value: transaction.type === 'transfer' && !transaction.iou_flow ? (transaction.to_account?.name ?? 'Removed') : null },
@@ -59,6 +59,9 @@ const remove = () => {
                 Deleting reverses the balance. The IOU is kept: removing a repayment reopens it,
                 and removing the original entry unlinks its account.
             </template>
+            <template v-else-if="transaction.type === 'adjustment'">
+                Deleting reverses this correction to the balance.
+            </template>
             <template v-else>
                 Deleting puts the money back on the account<template v-if="transaction.type === 'transfer'">s</template>.
             </template>
@@ -69,6 +72,10 @@ const remove = () => {
                 The amount comes off the savings goal.
             </template>
         </p>
+        <button type="button" class="btn-secondary mt-3 w-full" :disabled="processing" @click="emit('edit')">
+            <Pencil class="h-4 w-4" />
+            Edit
+        </button>
         <button type="button" class="btn-danger mt-3 w-full" :disabled="processing" @click="remove">
             <Trash2 class="h-4 w-4" />
             {{ confirming ? 'Tap again to confirm' : 'Delete & Reverse Balance' }}

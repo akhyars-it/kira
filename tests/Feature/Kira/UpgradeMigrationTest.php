@@ -135,7 +135,7 @@ class UpgradeMigrationTest extends TestCase
         $this->assertSame(0, DB::table('accounts')->find($asb)->count_in_available_funds);
         $this->assertSame('savings', DB::table('accounts')->find($excluded)->account_group);
         $this->assertSame('spending', DB::table('accounts')->where('name', 'Maybank MAE')->value('account_group'));
-        $this->assertSame(18, DB::table('categories')->count());
+        $this->assertSame(20, DB::table('categories')->count());
     }
 
     public function test_a_fresh_install_starts_without_a_cash_account(): void

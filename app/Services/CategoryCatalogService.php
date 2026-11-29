@@ -14,10 +14,14 @@ use Illuminate\Support\Facades\DB;
  */
 class CategoryCatalogService
 {
+    /** Where captured alerts land until their merchant has been filed once. */
+    public const UNCATEGORISED = 'Uncategorised';
+
     /**
-     * Categories in display order, as [name, bucket, icon].
+     * Categories in display order, as [name, bucket, icon] with an optional fixed sort
+     * order.
      *
-     * @var array<string, list<array{0: string, 1: string, 2: string}>>
+     * @var array<string, list<array{0: string, 1: string, 2: string, 3?: int}>>
      */
     public const CATALOG = [
         'expense' => [
@@ -35,12 +39,14 @@ class CategoryCatalogService
             ['Travel', 'wants', 'plane'],
             ['Loans & BNPL', 'needs', 'credit-card'],
             ['Other', 'wants', 'tag'],
+            [self::UNCATEGORISED, 'wants', 'tag', 99],
         ],
         'income' => [
             ['Salary', 'savings', 'briefcase'],
             ['Freelance', 'savings', 'laptop'],
             ['Investment', 'savings', 'trending-up'],
             ['Other', 'savings', 'coins'],
+            [self::UNCATEGORISED, 'savings', 'tag', 99],
         ],
     ];
 
@@ -60,10 +66,12 @@ class CategoryCatalogService
             $keep = [];
 
             foreach (self::CATALOG as $kind => $categories) {
-                foreach ($categories as $position => [$name, $bucket, $icon]) {
+                foreach ($categories as $position => $entry) {
+                    [$name, $bucket, $icon] = $entry;
+
                     $category = Category::updateOrCreate(
                         ['name' => $name, 'kind' => $kind],
-                        ['bucket' => $bucket, 'icon' => $icon, 'sort_order' => $position + 1],
+                        ['bucket' => $bucket, 'icon' => $icon, 'sort_order' => $entry[3] ?? $position + 1],
                     );
                     $keep[] = $category->id;
 

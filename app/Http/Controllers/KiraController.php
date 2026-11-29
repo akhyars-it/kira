@@ -7,6 +7,7 @@ use App\Models\Budget;
 use App\Models\Category;
 use App\Models\ImportBatch;
 use App\Models\Iou;
+use App\Models\NotificationLog;
 use App\Models\RecurringCommitment;
 use App\Models\SavingsGoal;
 use App\Models\Transaction;
@@ -113,6 +114,7 @@ class KiraController extends Controller
                     'savings_goal_id',
                     'iou_id',
                     'iou_flow',
+                    'adjustment_flow',
                     'amount_sen',
                     'merchant_or_note',
                     'transacted_on',
@@ -129,6 +131,10 @@ class KiraController extends Controller
                 ->where('month', $currentMonth)
                 ->get(['id', 'category_id', 'month', 'limit_sen']),
             'categorySpendSen' => (object) $categorySpendSen->all(),
+            'notificationLogs' => NotificationLog::query()
+                ->orderByDesc('id')
+                ->limit(NotificationLog::KEEP)
+                ->get(['id', 'package_name', 'raw_text', 'status', 'matched_account', 'amount_sen', 'created_at']),
             'importBatches' => ImportBatch::query()
                 ->orderByDesc('id')
                 ->limit(5)
@@ -203,6 +209,60 @@ class KiraController extends Controller
         });
 
         return back()->with('status', $feeSen > 0 ? 'Transfer and charges recorded.' : 'Transaction recorded.');
+    }
+
+    public function updateTransaction(
+        Request $request,
+        Transaction $transaction,
+        TransactionLedgerService $ledger,
+    ): RedirectResponse {
+        $isIou = $transaction->iou_flow !== null;
+        $isTransfer = $transaction->type === 'transfer' && ! $isIou;
+        $needsCategory = in_array($transaction->type, ['income', 'expense'], true);
+        // An entry may stay on an account that has since been archived.
+        $account = fn (?int $current) => Rule::exists('accounts', 'id')->where(
+            fn ($query) => $query->where('is_archived', false)->orWhere('id', $current),
+        );
+
+        $data = $request->validate([
+            'account_id' => ['required', 'integer', $account($transaction->account_id)],
+            'category_id' => [
+                Rule::excludeIf(! $needsCategory),
+                // Some bill payments were saved without one.
+                Rule::requiredIf($transaction->category_id !== null),
+                'nullable',
+                Rule::exists('categories', 'id')->where('kind', $transaction->type),
+            ],
+            'amount_sen' => ['required', 'integer', 'min:1'],
+            'merchant_or_note' => ['required', 'string', 'max:255'],
+            'transacted_on' => ['required', 'date'],
+            'payment_method' => ['sometimes', 'required', Rule::in(Transaction::PAYMENT_METHODS)],
+        ], [], [
+            'account_id' => 'account',
+            'to_account_id' => 'destination account',
+            'category_id' => 'category',
+            'amount_sen' => 'amount',
+            'merchant_or_note' => 'merchant or note',
+            'transacted_on' => 'date',
+        ]);
+
+        if ($isTransfer && $transaction->to_account_id !== null) {
+            $destination = $request->validate([
+                'to_account_id' => ['required', 'integer', 'different:account_id', $account($transaction->to_account_id)],
+            ], [], ['to_account_id' => 'destination account']);
+            $data['to_account_id'] = (int) $destination['to_account_id'];
+        }
+
+        if ($isIou && ((int) $data['amount_sen'] !== $transaction->amount_sen
+            || (int) $data['account_id'] !== $transaction->account_id)) {
+            throw ValidationException::withMessages([
+                'amount_sen' => 'To change the amount or account of an IOU entry, delete the IOU and add it again.',
+            ]);
+        }
+
+        $ledger->update($transaction, $data);
+
+        return back()->with('status', 'Transaction updated.');
     }
 
     public function destroyTransaction(Transaction $transaction, TransactionLedgerService $ledger): RedirectResponse
@@ -315,39 +375,42 @@ class KiraController extends Controller
     public function parseNotification(
         Request $request,
         MalaysianNotificationParserService $parser,
-        TransactionLedgerService $ledger,
+        NotificationIngestService $ingest,
     ): RedirectResponse {
         $data = $request->validate([
-            'raw_text' => ['required', 'string'],
+            'raw_text' => ['required', 'string', 'max:5000'],
             'account_id' => ['required', $this->openAccount()],
-            'category_id' => ['required', 'exists:categories,id'],
+            'category_id' => ['nullable', 'exists:categories,id'],
+            'package' => ['nullable', 'string', 'max:255'],
         ]);
 
-        $parsed = $parser->parse($data['raw_text']);
-
-        if ($parsed === null) {
+        if ($parser->isPromo($data['raw_text'])) {
             return back()->withErrors([
-                'raw_text' => 'Could not parse this notification. Try a TNG, MAE, or DuitNow alert.',
+                'raw_text' => 'This looks like a promotion, so nothing was recorded.',
             ]);
         }
 
-        if (Transaction::where('reference_hash', $parsed['reference_hash'])->exists()) {
+        $parsed = $parser->parse($data['raw_text'], $data['package'] ?? null);
+
+        if ($parsed === null) {
+            return back()->withErrors([
+                'raw_text' => 'Could not find a payment in this text. Add it as a transaction instead.',
+            ]);
+        }
+
+        if ($ingest->isDuplicate($parsed, $parser->clean($data['raw_text']))) {
             return back()->withErrors([
                 'raw_text' => 'This notification looks like a duplicate and was skipped.',
             ]);
         }
 
-        $ledger->record([
-            'type' => $parsed['type'],
-            'account_id' => $data['account_id'],
-            'category_id' => $data['category_id'],
-            'amount_sen' => $parsed['amount_sen'],
-            'merchant_or_note' => $parsed['merchant_or_note'],
-            'transacted_on' => now()->toDateString(),
-            'source' => 'notification_parser',
-            'payment_method' => $parser->paymentMethod($data['raw_text']),
-            'reference_hash' => $parsed['reference_hash'],
-        ]);
+        // A category chosen for the wrong direction is replaced by the automatic one.
+        $categoryId = Category::query()
+            ->where('kind', $parsed['type'])
+            ->whereKey($data['category_id'] ?? null)
+            ->value('id');
+
+        $ingest->record($parsed, (int) $data['account_id'], $categoryId);
 
         return back()->with('status', 'Notification parsed and recorded.');
     }
@@ -648,13 +711,18 @@ class KiraController extends Controller
         $data = $request->validate([
             'raw_text' => ['required', 'string'],
             'package' => ['nullable', 'string', 'max:255'],
+            'post_time' => ['nullable', 'integer', 'min:1'],
         ]);
 
-        $result = $ingest->ingest($data['raw_text'], $data['package'] ?? null);
+        $result = $ingest->ingest(
+            $data['raw_text'],
+            $data['package'] ?? null,
+            isset($data['post_time']) ? (int) $data['post_time'] : null,
+        );
 
         $status = match ($result['status']) {
             'recorded' => 201,
-            'duplicate', 'unparsed' => 200,
+            'duplicate', 'unparsed', 'promo_ignored', 'no_account' => 200,
             default => 422,
         };
 

@@ -1,0 +1,238 @@
+<?php
+
+namespace Tests\Feature\Kira;
+
+use App\Models\Account;
+use App\Models\Category;
+use App\Models\NotificationLog;
+use App\Models\Transaction;
+use App\Services\MalaysianNotificationParserService;
+use App\Services\NotificationIngestService;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Artisan;
+use Inertia\Testing\AssertableInertia;
+use PHPUnit\Framework\Attributes\TestWith;
+
+class NotificationCaptureTest extends KiraTestCase
+{
+    private const MAYBANK = 'com.maybank2u.life';
+
+    private const BIMB = 'Your QR transfer of RM1.00 to MOHA**** BIN on 29 Nov 2026 11:14:04 PM is successful.';
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        $this->travelTo(Carbon::parse('2026-11-29 23:30:00', 'Asia/Kuala_Lumpur'));
+    }
+
+    public function test_the_android_command_records_an_expanded_maybank_alert(): void
+    {
+        // The title plus the expanded text, as the Android listener sends them.
+        $text = "Maybank2u You've paid RM 23.50 to 7-Eleven Sdn. Bhd. via DuitNow QR on 29 Nov 2026 at 9:15 PM. "
+            .'Ref no. 123456789. Your balance is available in the MAE app.';
+        $postTime = now()->getTimestampMs();
+
+        Artisan::call(sprintf(
+            'kira:ingest-notification %s --package="%s" --post-time="%d"',
+            base64_encode($text),
+            self::MAYBANK,
+            $postTime,
+        ));
+
+        $this->assertStringContainsString('"status":"recorded"', Artisan::output());
+        $transaction = Transaction::sole();
+        $this->assertSame('7-Eleven Sdn. Bhd.', $transaction->merchant_or_note);
+        $this->assertSame(2350, $transaction->amount_sen);
+        $this->assertSame('qr', $transaction->payment_method);
+        $this->assertSame($this->account('Maybank MAE')->id, $transaction->account_id);
+        $this->assertSame($this->uncategorisedExpense(), $transaction->category_id);
+        $this->assertDatabaseHas('notification_logs', [
+            'package_name' => self::MAYBANK,
+            'status' => 'recorded',
+            'matched_account' => 'Maybank MAE',
+            'amount_sen' => 2350,
+            'posted_at_ms' => $postTime,
+        ]);
+    }
+
+    #[TestWith(["You've paid RM12.00 to Kafe on Fifth via DuitNow QR", 'expense', 1200, 'Kafe on Fifth'])]
+    #[TestWith(['You’ve paid RM 12 to KEDAI.', 'expense', 1200, 'KEDAI'])]
+    #[TestWith(['You have paid RM1,200.50 to Sewa Rumah on 29/11/2026.', 'expense', 120050, 'Sewa Rumah'])]
+    #[TestWith(['DuitNow QR Payment of RM8.00 to WARUNG PAK ALI at 8:30 PM', 'expense', 800, 'WARUNG PAK ALI'])]
+    #[TestWith(['Fund Transfer of RM50.00 to AHMAD BIN ALI. Ref 99', 'expense', 5000, 'AHMAD BIN ALI'])]
+    #[TestWith(["You've received RM150.00 from ALI.", 'income', 15000, 'From ALI'])]
+    #[TestWith(['You have received RM 150 from ALI via DuitNow', 'income', 15000, 'From ALI'])]
+    #[TestWith(['SITI has transferred RM30.00 to you.', 'income', 3000, 'From SITI'])]
+    #[TestWith(['Paid RM 6.50 at TEALIVE', 'expense', 650, 'TEALIVE'])]
+    #[TestWith(['Received RM 20 from MEI LING', 'income', 2000, 'From MEI LING'])]
+    #[TestWith(['Payment of RM12.50 to ZUS COFFEE was successful', 'expense', 1250, 'ZUS COFFEE'])]
+    #[TestWith(['Reload of RM 50 was successful', 'adjustment', 5000, 'Wallet reload'])]
+    public function test_reads_common_alert_wording(string $text, string $type, int $amountSen, string $merchant): void
+    {
+        $parsed = app(MalaysianNotificationParserService::class)->parse($text);
+
+        $this->assertSame(
+            [$type, $amountSen, $merchant],
+            [$parsed['type'] ?? null, $parsed['amount_sen'] ?? null, $parsed['merchant_or_note'] ?? null],
+        );
+    }
+
+    #[TestWith(['Get cashback when you have paid RM50.00 to any merchant via QR.'])]
+    #[TestWith(['Win up to RM1,000! Payment of RM10 to enter.'])]
+    #[TestWith(['Your RM5 voucher is ready. Paid RM20 at TEALIVE'])]
+    #[TestWith(['50% off when you paid RM10 to us'])]
+    public function test_promotions_are_logged_but_never_recorded(string $text): void
+    {
+        $result = app(NotificationIngestService::class)->ingest($text, self::MAYBANK, 1);
+
+        $this->assertSame('promo_ignored', $result['status']);
+        $this->assertDatabaseCount('transactions', 0);
+        $this->assertSame('promo_ignored', NotificationLog::sole()->status);
+    }
+
+    #[TestWith(['Payment of RM50.00 to SHOP was unsuccessful.'])]
+    #[TestWith(['TAC 482913 for Fund Transfer of RM500.00 to X. Do not share.'])]
+    #[TestWith(['Reminder: your payment of RM100.00 to TNB is due on 5 Dec.'])]
+    #[TestWith(['Your statement is ready.'])]
+    public function test_alerts_where_no_money_moved_are_left_unmatched(string $text): void
+    {
+        $result = app(NotificationIngestService::class)->ingest($text, self::MAYBANK, 1);
+
+        $this->assertSame('unparsed', $result['status']);
+        $this->assertDatabaseCount('transactions', 0);
+        $this->assertSame('unmatched', NotificationLog::sole()->status);
+        $this->assertStringNotContainsString('482913', NotificationLog::sole()->raw_text);
+    }
+
+    public function test_reads_a_bank_islam_alert_with_its_own_date(): void
+    {
+        $this->travelTo(Carbon::parse('2026-12-03 10:00:00', 'Asia/Kuala_Lumpur'));
+
+        $parsed = app(MalaysianNotificationParserService::class)->parse(self::BIMB);
+
+        $this->assertSame('MOHA**** BIN', $parsed['merchant_or_note']);
+        $this->assertSame(100, $parsed['amount_sen']);
+        $this->assertSame('2026-11-29', $parsed['transacted_on']);
+        $this->assertSame('qr', $parsed['payment_method']);
+        $this->assertSame('Bank Islam', $parsed['suggested_account']);
+    }
+
+    public function test_pasting_a_bank_islam_alert_records_it_once(): void
+    {
+        $bimb = Account::create(['name' => 'BIMB', 'type' => 'bank', 'institution' => 'bank_islam', 'balance_sen' => 5000]);
+        $payload = ['raw_text' => self::BIMB, 'account_id' => $bimb->id];
+
+        $this->post('/parse-notification', $payload)->assertSessionHasNoErrors();
+        $this->post('/parse-notification', $payload)->assertSessionHasErrors('raw_text');
+
+        $this->assertSame(4900, $bimb->refresh()->balance_sen);
+        $this->assertSame($this->uncategorisedExpense(), Transaction::sole()->category_id);
+    }
+
+    public function test_two_equal_purchases_on_one_day_are_both_recorded(): void
+    {
+        $ingest = app(NotificationIngestService::class);
+        $text = 'Payment of RM5.00 to ZUS COFFEE was successful';
+        $first = now()->subHours(3)->getTimestampMs();
+
+        $this->assertSame('recorded', $ingest->ingest($text, 'my.com.tngdigital.ewallet', $first)['status']);
+        $this->assertSame('recorded', $ingest->ingest($text, 'my.com.tngdigital.ewallet', now()->getTimestampMs())['status']);
+
+        $this->assertDatabaseCount('transactions', 2);
+    }
+
+    #[TestWith([0])]
+    #[TestWith([4000])]
+    public function test_a_reposted_notification_is_recorded_once(int $laterMs): void
+    {
+        $ingest = app(NotificationIngestService::class);
+        $text = 'Payment of RM5.00 to ZUS COFFEE was successful';
+        $ingest->ingest($text, 'my.com.tngdigital.ewallet', 1_795_900_000_000);
+
+        $result = $ingest->ingest($text, 'my.com.tngdigital.ewallet', 1_795_900_000_000 + $laterMs);
+
+        $this->assertSame('duplicate', $result['status']);
+        $this->assertDatabaseCount('transactions', 1);
+    }
+
+    public function test_pasting_an_alert_that_was_already_captured_is_refused(): void
+    {
+        $text = 'Payment of RM5.00 to ZUS COFFEE was successful';
+        app(NotificationIngestService::class)->ingest($text, 'my.com.tngdigital.ewallet', now()->getTimestampMs());
+
+        $this->post('/parse-notification', ['raw_text' => $text, 'account_id' => $this->account('TNG eWallet')->id])
+            ->assertSessionHasErrors('raw_text');
+
+        $this->assertDatabaseCount('transactions', 1);
+    }
+
+    public function test_a_merchant_filed_before_keeps_its_category(): void
+    {
+        $transport = $this->category('Transport');
+        $this->record(['merchant_or_note' => 'PETRONAS', 'category_id' => $transport->id]);
+        $ingest = app(NotificationIngestService::class);
+
+        $ingest->ingest("You've paid RM40.00 to Petronas.", self::MAYBANK, 1);
+        $ingest->ingest("You've paid RM9.00 to Petronas Mesra.", self::MAYBANK, 2);
+
+        $this->assertSame($transport->id, Transaction::where('amount_sen', 4000)->sole()->category_id);
+        $this->assertSame($this->uncategorisedExpense(), Transaction::where('amount_sen', 900)->sole()->category_id);
+    }
+
+    #[TestWith(['my.com.gxbank.app', 'gxbank'])]
+    #[TestWith(['com.publicbank.pbengage.pbebank', 'public_bank'])]
+    #[TestWith(['com.rhbgroup.rhbmobilebanking', 'rhb'])]
+    #[TestWith(['my.com.hongleongconnect', 'hlb'])]
+    #[TestWith(['com.cimb.cimbocto', 'cimb'])]
+    #[TestWith(['my.com.myboost', 'boost'])]
+    #[TestWith(['com.grabtaxi.passenger', 'grabpay'])]
+    public function test_the_sending_app_chooses_the_account(string $package, string $institution): void
+    {
+        $account = Account::create(['name' => 'Mine', 'type' => 'bank', 'institution' => $institution, 'balance_sen' => 1000]);
+
+        app(NotificationIngestService::class)->ingest('Payment of RM2.00 to SHOP was successful', $package, 1);
+
+        $this->assertSame(800, $account->refresh()->balance_sen);
+    }
+
+    public function test_a_known_bank_without_an_account_is_not_charged_elsewhere(): void
+    {
+        $result = app(NotificationIngestService::class)->ingest("You've paid RM2.00 to SHOP.", 'my.com.gxbank.app', 1);
+
+        $this->assertSame('no_account', $result['status']);
+        $this->assertDatabaseCount('transactions', 0);
+        $this->assertSame('unmatched', NotificationLog::sole()->status);
+    }
+
+    public function test_a_wallet_reload_raises_the_balance_without_counting_as_income(): void
+    {
+        $wallet = $this->account('TNG eWallet');
+        $before = $wallet->balance_sen;
+
+        app(NotificationIngestService::class)->ingest('Reload of RM50.00 was successful', 'my.com.tngdigital.ewallet', 1);
+
+        $this->assertSame($before + 5000, $wallet->refresh()->balance_sen);
+        $this->get('/')->assertInertia(fn (AssertableInertia $page) => $page->where('monthSummary.income_sen', 0));
+    }
+
+    public function test_only_the_newest_thirty_alerts_are_kept_and_shown(): void
+    {
+        $ingest = app(NotificationIngestService::class);
+
+        foreach (range(1, 32) as $number) {
+            $ingest->ingest("Notice {$number}", self::MAYBANK, $number);
+        }
+
+        $this->assertDatabaseCount('notification_logs', 30);
+        $this->get('/')->assertInertia(fn (AssertableInertia $page) => $page
+            ->has('notificationLogs', 30)
+            ->where('notificationLogs.0.raw_text', 'Notice 32')
+            ->where('notificationLogs.29.raw_text', 'Notice 3'));
+    }
+
+    private function uncategorisedExpense(): int
+    {
+        return Category::where('kind', 'expense')->where('name', 'Uncategorised')->sole()->id;
+    }
+}

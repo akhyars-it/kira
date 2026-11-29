@@ -95,7 +95,8 @@ class AccountEndpointsTest extends KiraTestCase
         $this->assertSame(15050, $account->refresh()->balance_sen);
         $this->assertDatabaseHas('transactions', [
             'account_id' => $account->id,
-            'type' => 'expense',
+            'type' => 'adjustment',
+            'adjustment_flow' => 'out',
             'amount_sen' => 4950,
             'source' => 'manual',
         ]);

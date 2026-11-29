@@ -36,7 +36,7 @@ const tiles = [
     { label: 'Accounts & Cards', icon: WalletCards, run: () => emit('accounts') },
     { label: 'Analytics & Reports', icon: ChartColumn, run: () => emit('analytics') },
     { label: 'Health Score', icon: HeartPulse, run: () => emit('health') },
-    { label: 'Auto-Capture (Android)', icon: BellRing, run: () => emit('capture') },
+    { label: 'Auto-Capture Settings', icon: BellRing, run: () => emit('capture') },
     { label: 'CSV Import', icon: FileSpreadsheet, run: () => emit('csv') },
     { label: 'JSON Backup & Restore', icon: DatabaseBackup, run: () => emit('backup') },
     { label: 'Export .sqlite', icon: HardDriveDownload, run: exportSqlite },

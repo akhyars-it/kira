@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
@@ -13,7 +14,29 @@ class Transaction extends Model
 
     public const PAYMENT_METHODS = ['qr', 'transfer', 'card', 'cash', 'ewallet', 'auto_debit'];
 
+    public const DEFAULT_NOTE = 'Untitled entry';
+
+    public const NOTE_LIMIT = 255;
+
     protected $guarded = [];
+
+    /**
+     * A description that is always present and fits the column, so every saved row can
+     * be backed up and restored.
+     */
+    public static function normaliseNote(mixed $value): string
+    {
+        $text = is_scalar($value) ? mb_scrub((string) $value) : '';
+        $text = trim(preg_replace('/\s+/u', ' ', $text) ?? '');
+        $text = rtrim(mb_substr($text, 0, self::NOTE_LIMIT));
+
+        return $text === '' ? self::DEFAULT_NOTE : $text;
+    }
+
+    protected function merchantOrNote(): Attribute
+    {
+        return Attribute::set(fn (mixed $value) => self::normaliseNote($value));
+    }
 
     protected function casts(): array
     {

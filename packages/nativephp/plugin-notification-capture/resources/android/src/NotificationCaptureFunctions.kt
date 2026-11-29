@@ -51,7 +51,7 @@ object NotificationCaptureFunctions {
                 rawText.toByteArray(Charsets.UTF_8),
                 Base64.NO_WRAP
             )
-            val packageFlag = if (packageName.isNotBlank()) " --package=$packageName" else ""
+            val packageFlag = if (packageName.matches(Regex("[A-Za-z0-9_.]+"))) " --package=\"$packageName\"" else ""
             val result = PHPBridge.runArtisan(
                 context.applicationContext,
                 "kira:ingest-notification $payload$packageFlag"

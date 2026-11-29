@@ -340,6 +340,8 @@ return [
         '*.apk',
         '*.apk.idsig',
         'database/database.sqlite-*',
+        // Local safety copies hold real ledger data.
+        'storage/app/backups',
     ],
 
     /*

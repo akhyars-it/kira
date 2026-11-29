@@ -27,10 +27,12 @@ export const formatRM = (sen: number, prefix = ''): string => {
 };
 
 export const signedAmount = (transaction: TransactionItem): string => {
-    const iouPrefix = { in: '+', out: '−' };
-    const prefix = transaction.iou_flow
-        ? iouPrefix[transaction.iou_flow]
-        : { income: '+', expense: '−', transfer: '' }[transaction.type];
+    const flowPrefix = { in: '+', out: '−' };
+    // IOU entries and adjustments say which way they moved the balance.
+    const flow = transaction.iou_flow ?? transaction.adjustment_flow;
+    const prefix = flow
+        ? flowPrefix[flow]
+        : { income: '+', expense: '−', transfer: '', adjustment: '' }[transaction.type];
 
     return formatRM(transaction.amount_sen, prefix);
 };
@@ -96,4 +98,13 @@ export const shortDate = (value: string): string =>
     parseISO(value).toLocaleDateString('en-MY', {
         day: 'numeric',
         month: 'short',
+    });
+
+/** A server timestamp as day and time on this device. */
+export const timestampLabel = (value: string): string =>
+    new Date(value).toLocaleString('en-MY', {
+        day: 'numeric',
+        month: 'short',
+        hour: 'numeric',
+        minute: '2-digit',
     });

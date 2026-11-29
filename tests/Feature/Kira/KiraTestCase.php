@@ -6,6 +6,7 @@ use App\Models\Account;
 use App\Models\Category;
 use App\Models\RecurringCommitment;
 use App\Models\Transaction;
+use App\Services\DatabaseSnapshotService;
 use App\Services\TransactionLedgerService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
@@ -21,6 +22,10 @@ abstract class KiraTestCase extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+
+        // RefreshDatabase wraps each test in a transaction, where SQLite cannot make the
+        // pre-restore copy. DatabaseSnapshotTest covers the real thing.
+        $this->mock(DatabaseSnapshotService::class)->shouldReceive('create')->andReturn('');
 
         Account::create(['name' => 'Cash', 'type' => 'cash', 'institution' => 'cash', 'balance_sen' => 20000]);
     }

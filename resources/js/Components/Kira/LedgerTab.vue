@@ -90,7 +90,7 @@ const chips = computed(() => {
     }
 
     if (f.type !== 'all') {
-        list.push({ label: f.type === 'transfer' ? 'Transfers' : f.type === 'income' ? 'Income' : 'Expense', clear: { type: 'all' } });
+        list.push({ label: { expense: 'Expense', income: 'Income', transfer: 'Transfers', adjustment: 'Adjustments' }[f.type], clear: { type: 'all' } });
     }
 
     if (f.accountId) {

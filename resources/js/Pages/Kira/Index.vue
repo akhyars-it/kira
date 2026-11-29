@@ -15,6 +15,7 @@ import AutoCaptureSheet from '@/Components/Kira/sheets/AutoCaptureSheet.vue';
 import BackupSheet from '@/Components/Kira/sheets/BackupSheet.vue';
 import BudgetSheet from '@/Components/Kira/sheets/BudgetSheet.vue';
 import CommitmentSheet from '@/Components/Kira/sheets/CommitmentSheet.vue';
+import EditTransactionSheet from '@/Components/Kira/sheets/EditTransactionSheet.vue';
 import GoalDetailSheet from '@/Components/Kira/sheets/GoalDetailSheet.vue';
 import GoalSheet from '@/Components/Kira/sheets/GoalSheet.vue';
 import ImportCsvSheet from '@/Components/Kira/sheets/ImportCsvSheet.vue';
@@ -38,6 +39,7 @@ import type {
     Iou,
     LedgerFilters,
     MonthStats,
+    NotificationLogItem,
     PlanFilter,
     SavingsGoal,
     SheetState,
@@ -65,6 +67,7 @@ const props = defineProps<{
     budgets: BudgetItem[];
     categorySpendSen: Record<string, number>;
     importBatches: ImportBatchItem[];
+    notificationLogs: NotificationLogItem[];
 }>();
 
 const page = usePage();
@@ -162,7 +165,7 @@ const seeAll = (accountId: number | null) => {
 const detail = computed(() => {
     const current = sheet.value;
 
-    return current?.name === 'detail'
+    return current?.name === 'detail' || current?.name === 'edit'
         ? props.transactions.find((tx) => tx.id === current.transactionId)
         : undefined;
 });
@@ -186,7 +189,7 @@ const settlingIou = computed(() => {
 // Deleting or settling the record unmounts its sheet before the sheet can close itself.
 watch([detail, openGoal, settlingIou], () => {
     if (
-        (sheet.value?.name === 'detail' && !detail.value) ||
+        ((sheet.value?.name === 'detail' || sheet.value?.name === 'edit') && !detail.value) ||
         (sheet.value?.name === 'goal-detail' && !openGoal.value) ||
         (sheet.value?.name === 'iou-settle' && !settlingIou.value)
     ) {
@@ -331,7 +334,13 @@ onUnmounted(() => {
             @lend="openSheet({ name: 'iou', prefill: $event })"
             @close="closeSheet"
         />
-        <ParseAlertSheet v-else-if="sheet?.name === 'parse'" :accounts="accounts" :categories="categories" @close="closeSheet" />
+        <ParseAlertSheet
+            v-else-if="sheet?.name === 'parse'"
+            :accounts="accounts"
+            :categories="categories"
+            :prefill="sheet.prefill"
+            @close="closeSheet"
+        />
         <ImportCsvSheet
             v-else-if="sheet?.name === 'csv'"
             :accounts="accounts"
@@ -346,7 +355,19 @@ onUnmounted(() => {
             @close="closeSheet"
             @add="openSheet({ name: 'commitment', commitmentId: null })"
         />
-        <TransactionDetailSheet v-else-if="sheet?.name === 'detail' && detail" :transaction="detail" @close="closeSheet" />
+        <TransactionDetailSheet
+            v-else-if="sheet?.name === 'detail' && detail"
+            :transaction="detail"
+            @edit="openSheet({ name: 'edit', transactionId: detail.id })"
+            @close="closeSheet"
+        />
+        <EditTransactionSheet
+            v-else-if="sheet?.name === 'edit' && detail"
+            :transaction="detail"
+            :accounts="accounts"
+            :categories="categories"
+            @close="openSheet({ name: 'detail', transactionId: detail.id })"
+        />
         <CommitmentSheet
             v-else-if="sheet?.name === 'commitment'"
             :commitment="editingCommitment"
@@ -393,8 +414,9 @@ onUnmounted(() => {
         <AutoCaptureSheet
             v-else-if="sheet?.name === 'capture'"
             :is-native-android="isNativeAndroid"
+            :logs="notificationLogs"
             @close="closeSheet"
-            @paste="openSheet({ name: 'parse' })"
+            @paste="openSheet({ name: 'parse', prefill: $event && { raw_text: $event.raw_text, package: $event.package_name } })"
         />
         <BackupSheet v-else-if="sheet?.name === 'backup'" :is-native-android="isNativeAndroid" @close="closeSheet" />
     </div>

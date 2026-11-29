@@ -88,8 +88,8 @@ const position = computed(() => {
     const spent = sum((a) => props.accountAllTimeStats[a.id]?.expense_sen ?? 0);
 
     return [
-        // Whatever income and expense do not explain came from opening balances and transfers.
-        { label: 'Opening & transfers', value: formatRM(balance - earned + spent) },
+        // The rest came from opening balances, transfers and balance adjustments.
+        { label: 'Opening, transfers & adjustments', value: formatRM(balance - earned + spent) },
         { label: '+ All-time income', value: formatRM(earned) },
         { label: '− All-time expense', value: formatRM(spent) },
         { label: '= Cash position', value: formatRM(balance) },

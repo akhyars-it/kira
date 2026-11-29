@@ -1,0 +1,34 @@
+<?php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Model;
+
+/**
+ * One captured alert, kept on the device so a missed payment can be diagnosed.
+ */
+class NotificationLog extends Model
+{
+    public const UPDATED_AT = null;
+
+    public const RECORDED = 'recorded';
+
+    public const DUPLICATE = 'duplicate';
+
+    public const UNMATCHED = 'unmatched';
+
+    public const PROMO_IGNORED = 'promo_ignored';
+
+    /** Only the newest rows are kept. */
+    public const KEEP = 30;
+
+    protected $guarded = [];
+
+    protected function casts(): array
+    {
+        return [
+            'amount_sen' => 'integer',
+            'posted_at_ms' => 'integer',
+        ];
+    }
+}

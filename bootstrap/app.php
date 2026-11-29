@@ -7,6 +7,12 @@ use Illuminate\Foundation\Configuration\Middleware;
 use Illuminate\Http\Middleware\AddLinkHeadersForPreloadedAssets;
 use Illuminate\Http\Request;
 
+/*
+ * NativePHP's background Android runtime, which records notifications while the app is
+ * closed, starts without this and every artisan command then fails.
+ */
+$_SERVER['PHP_SELF'] ??= 'artisan.php';
+
 return Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
         web: __DIR__.'/../routes/web.php',

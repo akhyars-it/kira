@@ -50,7 +50,7 @@ const submit = () =>
         <form class="space-y-4" novalidate @submit.prevent="submit">
             <p class="text-xs text-slate-600">
                 Header row first, then <strong>date, description, debit, credit</strong>.
-                Rows already imported are skipped.
+                Dates as DD/MM/YYYY or YYYY-MM-DD. Rows already imported are skipped.
             </p>
 
             <div class="grid grid-cols-2 gap-1 rounded-full bg-tile p-1">

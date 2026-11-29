@@ -43,6 +43,7 @@ const types = [
     { value: 'income' as const, label: 'Income' },
     { value: 'expense' as const, label: 'Expense' },
     { value: 'transfer' as const, label: 'Transfers' },
+    { value: 'adjustment' as const, label: 'Adjustments' },
 ];
 
 const sources = [

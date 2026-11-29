@@ -114,7 +114,7 @@ export interface Commitment {
     last_paid_date: string | null;
 }
 
-export type TransactionType = 'expense' | 'income' | 'transfer';
+export type TransactionType = 'expense' | 'income' | 'transfer' | 'adjustment';
 
 export type TransactionSource =
     | 'manual'
@@ -141,6 +141,8 @@ export interface TransactionItem {
     iou_id: number | null;
     /** Set on IOU transfers, which move a single account in or out. */
     iou_flow: 'in' | 'out' | null;
+    /** Set on balance adjustments, which are neither income nor spending. */
+    adjustment_flow: 'in' | 'out' | null;
     amount_sen: number;
     merchant_or_note: string;
     transacted_on: string;
@@ -196,6 +198,18 @@ export interface ImportBatchItem {
     created_at: string;
 }
 
+export type CaptureLogStatus = 'recorded' | 'duplicate' | 'unmatched' | 'promo_ignored';
+
+export interface NotificationLogItem {
+    id: number;
+    package_name: string | null;
+    raw_text: string;
+    status: CaptureLogStatus;
+    matched_account: string | null;
+    amount_sen: number | null;
+    created_at: string;
+}
+
 export interface MonthStats {
     income_sen: number;
     expense_sen: number;
@@ -223,10 +237,11 @@ export type TabId = 'home' | 'ledger' | 'plans' | 'tools';
 export type SheetState =
     | { name: 'quick' }
     | { name: 'transaction'; type?: TransactionType; accountId?: number | null }
-    | { name: 'parse' }
+    | { name: 'parse'; prefill?: { raw_text: string; package: string | null } }
     | { name: 'csv' }
     | { name: 'payment' }
     | { name: 'detail'; transactionId: number }
+    | { name: 'edit'; transactionId: number }
     | { name: 'commitment'; commitmentId: number | null; group?: 'bills' | 'debt' }
     | { name: 'budget'; categoryId: number | null }
     | { name: 'goal' }

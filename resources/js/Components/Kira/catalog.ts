@@ -216,3 +216,25 @@ export const goalIcons: Record<string, Component> = {
     shield: Shield,
     moon: Moon,
 };
+
+/** Kept in step with MalaysianNotificationParserService::sourceForPackage(). */
+const appNames: Array<[RegExp, string]> = [
+    [/gxbank/, 'GXBank'],
+    [/tngdigital/, 'Touch ’n Go'],
+    [/pbebank|publicbank/, 'Public Bank'],
+    [/rhb/, 'RHB'],
+    [/hongleong|(^|[._])hlb/, 'Hong Leong'],
+    [/cimb/, 'CIMB'],
+    [/myboost/, 'Boost'],
+    [/grabtaxi/, 'Grab'],
+    [/maybank|(^|[._])m2u|(^|[._])mae([._]|$)/, 'Maybank'],
+    [/ambank/, 'AmBank'],
+    [/alliancebank/, 'Alliance'],
+    [/rytbank/, 'Ryt Bank'],
+];
+
+/** A short badge for the app that sent an alert. */
+export const appLabel = (packageName: string | null): string =>
+    packageName === null
+        ? 'Unknown app'
+        : (appNames.find(([pattern]) => pattern.test(packageName.toLowerCase()))?.[1] ?? packageName);

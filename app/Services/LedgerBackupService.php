@@ -9,8 +9,10 @@ use App\Models\SavingsGoal;
 use App\Models\Transaction;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
+use Throwable;
 
 class LedgerBackupService
 {
@@ -35,7 +37,10 @@ class LedgerBackupService
         'transactions' => 'transactions',
     ];
 
-    public function __construct(private CategoryCatalogService $categories) {}
+    public function __construct(
+        private CategoryCatalogService $categories,
+        private DatabaseSnapshotService $snapshots,
+    ) {}
 
     /**
      * @return array<string, mixed>
@@ -67,6 +72,13 @@ class LedgerBackupService
     public function restore(string $json): array
     {
         $rows = $this->validatedRows($json);
+
+        try {
+            $this->snapshots->create();
+        } catch (Throwable $exception) {
+            report($exception);
+            $this->fail('Could not save a safety copy of your current data, so nothing was restored.');
+        }
 
         return DB::transaction(function () use ($rows) {
             foreach (array_reverse(self::TABLES) as $table) {
@@ -108,6 +120,7 @@ class LedgerBackupService
         }
 
         $data = $this->addAccountGroups($data);
+        $data = $this->repairText($data);
 
         $rules = $this->rules($data);
         $rows = [];
@@ -180,6 +193,34 @@ class LedgerBackupService
                 ];
             }, $data['accounts']);
         }
+
+        return $data;
+    }
+
+    /**
+     * Older builds could save descriptions that the rules below refuse. They are tidied
+     * rather than allowed to block the whole restore.
+     *
+     * @param  array<string, mixed>  $data
+     * @return array<string, mixed>
+     */
+    private function repairText(array $data): array
+    {
+        $repair = function (string $section, string $column, callable $fix) use (&$data): void {
+            if (! is_array($data[$section] ?? null)) {
+                return;
+            }
+
+            $data[$section] = array_map(
+                fn (mixed $row) => is_array($row) ? [...$row, $column => $fix($row[$column] ?? null)] : $row,
+                $data[$section],
+            );
+        };
+
+        $repair('transactions', 'merchant_or_note', Transaction::normaliseNote(...));
+        $repair('import_batches', 'filename', fn (mixed $name) => Str::substr(
+            is_string($name) && trim($name) !== '' ? $name : 'Imported statement', 0, 255,
+        ));
 
         return $data;
     }
@@ -320,13 +361,15 @@ class LedgerBackupService
                 'settlement_account_id' => ['nullable', 'integer', $accountId],
             ],
             'transactions' => [
-                'type' => ['required', 'in:expense,income,transfer'],
+                'type' => ['required', 'in:expense,income,transfer,adjustment'],
+                'adjustment_flow' => ['nullable', 'required_if:type,adjustment', 'in:in,out'],
                 'account_id' => ['required', 'integer', $accountId],
                 'to_account_id' => ['nullable', 'integer', $accountId],
                 'category_id' => ['nullable', 'integer', $categoryId],
                 'recurring_commitment_id' => ['nullable', 'integer', Rule::in($ids('commitments'))],
                 'import_batch_id' => ['nullable', 'integer', Rule::in($ids('import_batches'))],
-                'amount_sen' => ['required', 'integer', 'min:1'],
+                // Zero has no effect on a balance, and old imports could store it.
+                'amount_sen' => ['required', 'integer', 'min:0'],
                 'merchant_or_note' => ['required', 'string', 'max:255'],
                 'transacted_on' => ['required', 'date'],
                 'source' => ['required', 'in:manual,csv_import,pdf_import,notification_parser'],
