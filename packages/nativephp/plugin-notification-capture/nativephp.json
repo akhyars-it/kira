@@ -37,6 +37,12 @@
             "description": "Check whether notification access is enabled"
         },
         {
+            "name": "NotificationCapture.ClearDiagnostics",
+            "android": "com.nativephp.plugins.notification_capture.NotificationCaptureFunctions.ClearDiagnostics",
+            "ios": "NotificationCaptureFunctions.ClearDiagnostics",
+            "description": "Clear the raw Android listener log"
+        },
+        {
             "name": "NotificationCapture.Ingest",
             "android": "com.nativephp.plugins.notification_capture.NotificationCaptureFunctions.Ingest",
             "ios": "NotificationCaptureFunctions.Ingest",

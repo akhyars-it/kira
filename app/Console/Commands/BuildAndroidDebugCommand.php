@@ -31,8 +31,8 @@ class BuildAndroidDebugCommand extends Command
     {
         // Prefer env so prepareAndroidBuild()/updateAppId() never fall back to com.nativephp.mobile.
         $appId = (string) (env('NATIVEPHP_APP_ID') ?: config('nativephp.app_id') ?: 'com.amirul.kira');
-        $versionName = (string) (env('NATIVEPHP_APP_VERSION') ?: config('nativephp.version') ?: '2.6.0');
-        $versionCode = (int) (env('NATIVEPHP_APP_VERSION_CODE') ?: config('nativephp.version_code') ?: 10);
+        $versionName = (string) (env('NATIVEPHP_APP_VERSION') ?: config('nativephp.version') ?: '2.6.1');
+        $versionCode = (int) (env('NATIVEPHP_APP_VERSION_CODE') ?: config('nativephp.version_code') ?: 11);
         $minSdk = (int) (env('NATIVEPHP_ANDROID_MIN_SDK') ?: config('nativephp.android.min_sdk') ?: 29);
 
         config([

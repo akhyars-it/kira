@@ -24,6 +24,12 @@ enum NotificationCaptureFunctions {
         }
     }
 
+    class ClearDiagnostics: BridgeFunction {
+        func execute(parameters: [String: Any]) throws -> [String: Any] {
+            return BridgeResponse.success(data: ["cleared": false, "supported": false])
+        }
+    }
+
     class Ingest: BridgeFunction {
         func execute(parameters: [String: Any]) throws -> [String: Any] {
             return BridgeResponse.success(data: [

@@ -14,18 +14,36 @@ class KiraNotificationListenerService : NotificationListenerService() {
     private val worker = Executors.newSingleThreadExecutor()
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
-        if (sbn == null || sbn.packageName == packageName || !isFinancialPackage(sbn.packageName)) {
+        if (sbn == null) {
+            return
+        }
+
+        val appContext = applicationContext
+        val extras = sbn.notification.extras
+        fun read(key: String) = extras?.getCharSequence(key)?.toString()?.trim().orEmpty()
+
+        // Logged before any filtering, so a missed alert can still be traced.
+        val diagnosticId = NativeDiagnostics.append(
+            appContext,
+            sbn.packageName,
+            read(Notification.EXTRA_TITLE),
+            read(Notification.EXTRA_BIG_TEXT).ifBlank { read(Notification.EXTRA_TEXT) },
+        )
+
+        if (sbn.packageName == packageName || !isFinancialPackage(sbn.packageName)) {
             return
         }
 
         // Group summaries repeat their children, and ongoing notices are progress bars.
         val flags = sbn.notification.flags
-        if (flags and (Notification.FLAG_GROUP_SUMMARY or Notification.FLAG_ONGOING_EVENT) != 0) {
+        if (flags and Notification.FLAG_GROUP_SUMMARY != 0) {
+            NativeDiagnostics.setStage(appContext, diagnosticId, NativeDiagnostics.GROUP_SUMMARY)
             return
         }
 
-        val extras = sbn.notification.extras ?: return
-        fun read(key: String) = extras.getCharSequence(key)?.toString()?.trim().orEmpty()
+        if (flags and Notification.FLAG_ONGOING_EVENT != 0 || extras == null) {
+            return
+        }
 
         val title = read(Notification.EXTRA_TITLE)
         // The expanded text is the whole alert; the short text is often cut off.
@@ -43,10 +61,15 @@ class KiraNotificationListenerService : NotificationListenerService() {
 
         val sourcePackage = sbn.packageName
         val postTime = sbn.postTime
-        val appContext = applicationContext
 
         worker.execute {
-            ingestViaArtisan(appContext, fitCommandBuffer(combined), sourcePackage, postTime)
+            NativeDiagnostics.setStage(appContext, diagnosticId, NativeDiagnostics.DISPATCHED)
+
+            try {
+                ingestViaArtisan(appContext, fitCommandBuffer(combined), sourcePackage, postTime, diagnosticId)
+            } catch (t: Throwable) {
+                reportBridgeError(appContext, diagnosticId, describe(t), t)
+            }
         }
     }
 
@@ -64,7 +87,13 @@ class KiraNotificationListenerService : NotificationListenerService() {
         return text.substring(0, end)
     }
 
-    private fun ingestViaArtisan(context: Context, rawText: String, sourcePackage: String, postTime: Long) {
+    private fun ingestViaArtisan(
+        context: Context,
+        rawText: String,
+        sourcePackage: String,
+        postTime: Long,
+        diagnosticId: String,
+    ) {
         val payload = Base64.encodeToString(rawText.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
         val command = "kira:ingest-notification $payload --package=\"$sourcePackage\" --post-time=\"$postTime\""
 
@@ -76,12 +105,16 @@ class KiraNotificationListenerService : NotificationListenerService() {
                 // The command always answers with JSON; anything else means it did not run.
                 if (result?.contains("\"status\"") == true) {
                     Log.i(TAG, "Ingest result: $result")
+                    // A successful retry clears the first attempt's error.
+                    NativeDiagnostics.setStage(context, diagnosticId, NativeDiagnostics.DISPATCHED)
                     return
                 }
 
-                Log.w(TAG, "Ingest attempt $attempt did not run: ${result ?: "PHP unavailable"}")
+                // PHP failures come back as text or null rather than as exceptions.
+                val reason = result?.trim()?.ifEmpty { "empty output" } ?: "PHP runtime unavailable"
+                reportBridgeError(context, diagnosticId, "attempt $attempt: $reason")
             } catch (t: Throwable) {
-                Log.e(TAG, "Ingest attempt $attempt failed", t)
+                reportBridgeError(context, diagnosticId, "attempt $attempt: ${describe(t)}", t)
             }
 
             if (attempt == 1) {
@@ -95,10 +128,18 @@ class KiraNotificationListenerService : NotificationListenerService() {
         }
     }
 
+    private fun describe(t: Throwable) = "${t.javaClass.name}: ${t.message ?: "no message"}"
+
+    private fun reportBridgeError(context: Context, diagnosticId: String, reason: String, cause: Throwable? = null) {
+        Log.e(TAG, "Ingest failed, $reason", cause)
+        NativeDiagnostics.setStage(context, diagnosticId, "bridge_error: ${reason.take(MAX_ERROR_LENGTH)}")
+    }
+
     companion object {
         private const val TAG = "KiraNotificationListener"
         private const val MAX_TEXT_BYTES = 2400
         private const val RETRY_DELAY_MS = 1500L
+        private const val MAX_ERROR_LENGTH = 300
 
         // Kept in step with MalaysianNotificationParserService::sourceForPackage().
         private val ALLOWED_PACKAGES = setOf(

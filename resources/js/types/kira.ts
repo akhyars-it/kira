@@ -210,6 +210,17 @@ export interface NotificationLogItem {
     created_at: string;
 }
 
+export interface NativeDiagnostic {
+    id: string;
+    /** Local time on the phone, as HH:mm:ss. */
+    time: string;
+    package_name: string;
+    title: string;
+    text: string;
+    /** "filtered_out", "group_summary", "dispatched_to_php" or "bridge_error: …". */
+    stage: string;
+}
+
 export interface MonthStats {
     income_sen: number;
     expense_sen: number;

@@ -2,7 +2,13 @@
 import type { CaptureLogStatus, NotificationLogItem } from '@/types/kira';
 import { router } from '@inertiajs/vue3';
 import { onMounted, ref } from 'vue';
-import { captureStatus, openCaptureSettings, refreshCaptureStatus } from '../actions';
+import {
+    captureStatus,
+    clearDiagnostics,
+    nativeDiagnostics,
+    openCaptureSettings,
+    refreshCaptureStatus,
+} from '../actions';
 import BottomSheet from '../BottomSheet.vue';
 import { appLabel } from '../catalog';
 import { formatRM, timestampLabel } from '../format';
@@ -19,6 +25,30 @@ const statuses: Record<CaptureLogStatus, { label: string; tone: string }> = {
     duplicate: { label: 'Duplicate', tone: 'bg-tile text-slate-700' },
     unmatched: { label: 'Unmatched', tone: 'bg-amber-100 text-amber-900' },
     promo_ignored: { label: 'Promo Ignored', tone: 'bg-tile text-slate-700' },
+};
+
+const stageTone = (stage: string) => {
+    if (stage.startsWith('bridge_error')) {
+        return 'bg-red-100 text-red-800';
+    }
+
+    return stage === 'dispatched_to_php' ? 'bg-emerald-100 text-emerald-800' : 'bg-tile text-slate-700';
+};
+
+const clearing = ref(false);
+const diagnosticsError = ref('');
+
+const clear = async () => {
+    clearing.value = true;
+    diagnosticsError.value = '';
+
+    try {
+        await clearDiagnostics();
+    } catch {
+        diagnosticsError.value = 'Could not clear the listener log.';
+    } finally {
+        clearing.value = false;
+    }
 };
 
 const open = async () => {
@@ -59,6 +89,41 @@ if (props.isNativeAndroid) {
             Paste an alert instead
         </button>
         <p v-if="hint" class="mt-3 text-xs text-slate-600" role="status">{{ hint }}</p>
+
+        <section v-if="isNativeAndroid" class="mt-6 border-t border-slate-100 pt-5" aria-labelledby="listener-log">
+            <div class="flex items-center justify-between gap-3">
+                <h3 id="listener-log" class="section-label">Raw Android Listener Log</h3>
+                <div class="flex gap-4">
+                    <button type="button" class="py-2 text-xs font-bold" @click="refreshCaptureStatus">Refresh</button>
+                    <button
+                        type="button"
+                        class="py-2 text-xs font-bold text-danger disabled:opacity-40"
+                        :disabled="clearing || !nativeDiagnostics.length"
+                        @click="clear"
+                    >
+                        Clear
+                    </button>
+                </div>
+            </div>
+            <p v-if="diagnosticsError" class="field-error" role="alert">{{ diagnosticsError }}</p>
+            <p v-if="!nativeDiagnostics.length" class="mt-1 text-xs text-slate-600">
+                No notifications received yet. The last 25 from any app appear here.
+            </p>
+            <!-- Scrolls on its own so the captured alerts below stay within reach. -->
+            <ul v-else class="mt-1 max-h-72 space-y-2 overflow-y-auto">
+                <li v-for="event in nativeDiagnostics" :key="event.id" class="rounded-2xl bg-canvas p-3">
+                    <div class="flex items-start justify-between gap-2">
+                        <span class="min-w-0 break-all font-mono text-[11px] font-semibold">{{ event.package_name }}</span>
+                        <time class="shrink-0 text-[11px] tabular-nums text-slate-600">{{ event.time }}</time>
+                    </div>
+                    <span class="mt-1.5 inline-block max-w-full break-words rounded-md px-1.5 py-0.5 text-[10px] font-semibold" :class="stageTone(event.stage)">
+                        {{ event.stage }}
+                    </span>
+                    <p v-if="event.title" class="mt-1.5 break-words text-xs font-semibold">{{ event.title }}</p>
+                    <p v-if="event.text" class="mt-0.5 break-words text-xs text-slate-600">{{ event.text }}</p>
+                </li>
+            </ul>
+        </section>
 
         <section class="mt-6 border-t border-slate-100 pt-5" aria-labelledby="recent-alerts">
             <div class="flex items-center justify-between">

@@ -33,3 +33,7 @@ export async function openNotificationAccessSettings() {
 export async function getNotificationCaptureStatus() {
   return bridgeCall('NotificationCapture.GetStatus')
 }
+
+export async function clearNativeDiagnostics() {
+  return bridgeCall('NotificationCapture.ClearDiagnostics')
+}

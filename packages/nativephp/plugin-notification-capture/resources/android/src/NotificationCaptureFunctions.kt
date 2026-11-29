@@ -33,8 +33,17 @@ object NotificationCaptureFunctions {
             return BridgeResponse.success(mapOf(
                 "status" to if (enabled) "enabled" else "disabled",
                 "notification_access" to enabled,
+                "native_diagnostics" to NativeDiagnostics.all(context),
                 "version" to "1.0.0"
             ))
+        }
+    }
+
+    class ClearDiagnostics(private val context: Context) : BridgeFunction {
+        override fun execute(parameters: Map<String, Any>): Map<String, Any> {
+            NativeDiagnostics.clear(context)
+
+            return BridgeResponse.success(mapOf("cleared" to true))
         }
     }
 
