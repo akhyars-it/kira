@@ -4,7 +4,7 @@ import { toISO, todayISO } from './format';
 /** Kept in step with MalaysianNotificationParserService::paymentWithoutAmount(). */
 const PHRASE = /payment completed\. tap for details\./i;
 const PAYMENT = /\b(?:paid|payment (?:completed|successful|made)|(?:purchase|transaction) (?:completed|successful))\b/i;
-const AMOUNT = /RM\s?\d/i;
+const AMOUNT = /(?:RM|MYR)\s?\d/i;
 const NOT_A_PAYMENT = /\b(?:failed|unsuccessful|declined|rejected|cancelled)\b/i;
 
 /** Cards Samsung Wallet alerts are matched to by name; Maybank when none is named. */
@@ -57,6 +57,21 @@ export const shortcutForLog = (log: NotificationLogItem, accounts: Account[]): W
             logId: log.id,
         },
     };
+};
+
+/** A prefilled expense for a payment the owner approved in the Maybank app. */
+export const approvalPrefill = (log: NotificationLogItem, accounts: Account[]): ExpensePrefill | null => {
+    const account =
+        log.status === 'approval_prompt' ? accounts.find((a) => a.name === log.matched_account) : undefined;
+
+    return account
+        ? {
+              accountId: account.id,
+              paymentMethod: 'transfer',
+              date: toISO(new Date(log.created_at)),
+              logId: log.id,
+          }
+        : null;
 };
 
 /** When the listener saw an event, in milliseconds on this device. */

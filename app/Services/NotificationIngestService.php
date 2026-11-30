@@ -20,6 +20,11 @@ class NotificationIngestService
     /** How far an alert can be from the transfer already entered for it. */
     private const CONFIRM_MINUTES = 30;
 
+    /** How long after a card hold the settled amount still replaces it. */
+    private const PREAUTH_MINUTES = 15;
+
+    private const PETROL_MERCHANTS = '/\b(?:Shell|Petronas|Petron|Caltex|BHP(?:etrol)?)\b/i';
+
     public function __construct(
         private MalaysianNotificationParserService $parser,
         private TransactionLedgerService $ledger,
@@ -59,25 +64,28 @@ class NotificationIngestService
                 : $this->finish($log, NotificationLog::UNMATCHED, 'error', 'No account available to record the transaction.');
         }
 
-        ['transaction' => $transaction, 'paired' => $paired] = $this->capture($parsed, $account->id, null, $postTimeMs);
+        ['transaction' => $transaction, 'outcome' => $outcome] = $this->capture($parsed, $account->id, null, $postTimeMs);
         $log['matched_account'] = $account->name;
         $log['transaction_id'] = $transaction->id;
-        $log['self_transfer'] = ! $paired && $parsed['is_self_transfer'];
+        $log['self_transfer'] = $outcome === NotificationLog::RECORDED && $parsed['is_self_transfer'];
 
         return [
-            ...$paired
-                ? $this->finish($log, NotificationLog::PAIRED_TRANSFER, 'paired_transfer', 'Merged into a transfer.')
-                : $this->finish($log, NotificationLog::RECORDED, 'recorded', 'Notification recorded.'),
+            ...$this->finish($log, $outcome, $outcome, match ($outcome) {
+                NotificationLog::PAIRED_TRANSFER => 'Merged into a transfer.',
+                NotificationLog::REPLACED_PREAUTH => 'Card hold updated to the new amount.',
+                default => 'Notification recorded.',
+            }),
             'transaction_id' => $transaction->id,
         ];
     }
 
     /**
-     * Account for a parsed alert: as the other end of a transfer already known, as the
-     * second half that turns two entries into one transfer, or as a new entry.
+     * Account for a parsed alert: as the settled amount of a card hold, as the other
+     * end of a transfer already known, as the second half that turns two entries into
+     * one transfer, or as a new entry. The outcome is a notification log status.
      *
      * @param  array<string, mixed>  $parsed
-     * @return array{transaction: Transaction, paired: bool}
+     * @return array{transaction: Transaction, outcome: string}
      */
     public function capture(array $parsed, int $accountId, ?int $categoryId = null, ?int $postTimeMs = null): array
     {
@@ -94,13 +102,62 @@ class NotificationIngestService
                 default => null,
             };
 
+            $settled = $this->settlePreauth($parsed, $accountId, $at);
+
+            if ($settled !== null) {
+                return ['transaction' => $settled, 'outcome' => NotificationLog::REPLACED_PREAUTH];
+            }
+
             $transfer = $side === null ? null : ($this->confirmTransfer($side, $parsed, $accountId, $at)
                 ?? $this->pairWithOtherAlert($side, $parsed, $accountId, $at));
 
             return $transfer !== null
-                ? ['transaction' => $transfer, 'paired' => true]
-                : ['transaction' => $this->record($parsed, $accountId, $categoryId), 'paired' => false];
+                ? ['transaction' => $transfer, 'outcome' => NotificationLog::PAIRED_TRANSFER]
+                : ['transaction' => $this->record($parsed, $accountId, $categoryId), 'outcome' => NotificationLog::RECORDED];
         });
+    }
+
+    /**
+     * A card hold, such as a petrol pump's, is followed by the real amount. The held
+     * entry takes the new figure, once. Alerts without a merchant name are never
+     * treated this way, as they cannot be told apart.
+     *
+     * @param  array<string, mixed>  $parsed
+     */
+    private function settlePreauth(array $parsed, int $accountId, ?Carbon $at): ?Transaction
+    {
+        if ($parsed['type'] !== 'expense' || $parsed['payment_method'] !== 'card'
+            || in_array($parsed['merchant_or_note'], ['Card payment', 'Samsung Wallet payment', 'Payment'], true)) {
+            return null;
+        }
+
+        $at ??= now();
+
+        $hold = Transaction::query()
+            ->unpairedAlert('out')
+            ->where('payment_method', 'card')
+            ->where('account_id', $accountId)
+            ->whereRaw('lower(merchant_or_note) = ?', [mb_strtolower($parsed['merchant_or_note'])])
+            ->whereDate('transacted_on', $parsed['transacted_on'])
+            ->whereBetween('created_at', [
+                $at->copy()->subMinutes(self::PREAUTH_MINUTES),
+                $at->copy()->addMinutes(self::PREAUTH_MINUTES),
+            ])
+            ->latest('id')
+            ->first();
+
+        // A third alert after a settlement is a purchase of its own.
+        if ($hold === null || NotificationLog::query()
+            ->where('transaction_id', $hold->id)
+            ->where('status', NotificationLog::REPLACED_PREAUTH)
+            ->exists()) {
+            return null;
+        }
+
+        return $this->ledger->update($hold, [
+            'amount_sen' => $parsed['amount_sen'],
+            'reference_hash' => $parsed['reference_hash'],
+        ]);
     }
 
     /**
@@ -193,6 +250,10 @@ class NotificationIngestService
      */
     private function ingestWithoutAmount(array $log, string $text, ?string $package, ?int $postTimeMs): array
     {
+        if ($this->parser->isApprovalPrompt($text)) {
+            return $this->ingestApprovalPrompt($log, $text, $package, $postTimeMs);
+        }
+
         $payment = $this->parser->paymentWithoutAmount($text, $package);
 
         if ($payment !== null && $postTimeMs !== null && $this->isRepost($text, $package, $postTimeMs)) {
@@ -210,10 +271,39 @@ class NotificationIngestService
         return $this->finish($log, NotificationLog::NEEDS_AMOUNT, 'needs_amount', 'Payment seen. Enter its amount.');
     }
 
+    /**
+     * @param  array<string, mixed>  $log
+     * @return array{status: string, message: string}
+     */
+    private function ingestApprovalPrompt(array $log, string $text, ?string $package, ?int $postTimeMs): array
+    {
+        if ($postTimeMs !== null && $this->isRepost($text, $package, $postTimeMs)) {
+            return $this->finish($log, NotificationLog::DUPLICATE, 'duplicate', 'Duplicate notification skipped.');
+        }
+
+        $account = Account::query()
+            ->where('is_archived', false)
+            ->whereIn('institution', ['mae', 'maybank'])
+            ->orderBy('sort_order')
+            ->orderBy('id')
+            ->first();
+
+        if ($account === null) {
+            return $this->finish($log, NotificationLog::UNMATCHED, 'unparsed', 'Could not parse notification text.');
+        }
+
+        $log['matched_account'] = $account->name;
+
+        return $this->finish($log, NotificationLog::APPROVAL_PROMPT, 'approval_prompt', 'Approval prompt. Log it once approved.');
+    }
+
     private function isRepost(string $text, ?string $package, int $postTimeMs): bool
     {
         return NotificationLog::query()
-            ->whereIn('status', [NotificationLog::RECORDED, NotificationLog::NEEDS_AMOUNT, NotificationLog::PAIRED_TRANSFER])
+            ->whereIn('status', [
+                NotificationLog::RECORDED, NotificationLog::NEEDS_AMOUNT, NotificationLog::PAIRED_TRANSFER,
+                NotificationLog::REPLACED_PREAUTH, NotificationLog::APPROVAL_PROMPT,
+            ])
             ->where('package_name', $package)
             ->where('raw_text', $text)
             ->whereBetween('posted_at_ms', [$postTimeMs - self::REPOST_WINDOW_MS, $postTimeMs + self::REPOST_WINDOW_MS])
@@ -253,6 +343,16 @@ class NotificationIngestService
             return true;
         }
 
+        // The same card alert shown again would otherwise put a hold's amount back.
+        if ($parsed['type'] === 'expense' && $parsed['payment_method'] === 'card' && NotificationLog::query()
+            ->whereIn('status', [NotificationLog::RECORDED, NotificationLog::REPLACED_PREAUTH])
+            ->where('package_name', $package)
+            ->where('raw_text', $text)
+            ->where('created_at', '>=', now()->subMinutes(self::PREAUTH_MINUTES))
+            ->exists()) {
+            return true;
+        }
+
         // An alert merged into a transfer leaves no hash of its own. One that prints
         // its time is the same payment whenever the same words come again.
         if ($parsed['has_alert_time'] && NotificationLog::query()
@@ -278,7 +378,8 @@ class NotificationIngestService
     }
 
     /**
-     * The category last used for exactly this merchant, otherwise "Uncategorised".
+     * The category last used for exactly this merchant. A new petrol station is
+     * "Transport" and anything else new is "Uncategorised".
      */
     private function categoryFor(string $type, string $merchant): ?int
     {
@@ -295,7 +396,12 @@ class NotificationIngestService
             ->orderByDesc('id')
             ->value('category_id');
 
+        $petrol = $type === 'expense' && preg_match(self::PETROL_MERCHANTS, $merchant)
+            ? Category::where('kind', 'expense')->where('name', 'Transport')->value('id')
+            : null;
+
         return $previous
+            ?? $petrol
             ?? $uncategorised
             ?? Category::where('kind', $type)->orderBy('sort_order')->orderBy('id')->value('id');
     }

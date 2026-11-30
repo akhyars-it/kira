@@ -218,7 +218,9 @@ class KiraController extends Controller
             if ($logId !== null) {
                 NotificationLog::whereKey($logId)
                     // Wallet alerts captured by older versions are still "unmatched".
-                    ->whereIn('status', [NotificationLog::NEEDS_AMOUNT, NotificationLog::UNMATCHED])
+                    ->whereIn('status', [
+                        NotificationLog::NEEDS_AMOUNT, NotificationLog::UNMATCHED, NotificationLog::APPROVAL_PROMPT,
+                    ])
                     ->update([
                         'status' => $data['type'] === 'transfer' ? NotificationLog::PAIRED_TRANSFER : NotificationLog::RECORDED,
                         'amount_sen' => $data['amount_sen'],
@@ -450,10 +452,11 @@ class KiraController extends Controller
             ->whereKey($data['category_id'] ?? null)
             ->value('id');
 
-        $paired = $ingest->capture($parsed, (int) $data['account_id'], $categoryId)['paired'];
+        $outcome = $ingest->capture($parsed, (int) $data['account_id'], $categoryId)['outcome'];
 
         return back()->with('status', match (true) {
-            $paired => 'Merged into a transfer.',
+            $outcome === NotificationLog::PAIRED_TRANSFER => 'Merged into a transfer.',
+            $outcome === NotificationLog::REPLACED_PREAUTH => 'Card hold updated to the new amount.',
             $parsed['is_self_transfer'] => 'Recorded. This looks like your own transfer: edit it to make it a Transfer.',
             default => 'Notification parsed and recorded.',
         });
@@ -775,7 +778,8 @@ class KiraController extends Controller
 
         $status = match ($result['status']) {
             'recorded' => 201,
-            'duplicate', 'unparsed', 'promo_ignored', 'no_account', 'needs_amount', 'paired_transfer' => 200,
+            'duplicate', 'unparsed', 'promo_ignored', 'no_account', 'needs_amount', 'paired_transfer',
+            'replaced_preauth', 'approval_prompt' => 200,
             default => 422,
         };
 

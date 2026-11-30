@@ -12,7 +12,7 @@ import {
 import BottomSheet from '../BottomSheet.vue';
 import { appLabel } from '../catalog';
 import { formatRM, timestampLabel } from '../format';
-import { shortcutForEvent, shortcutForLog } from '../walletAlerts';
+import { approvalPrefill, shortcutForEvent, shortcutForLog } from '../walletAlerts';
 
 const props = defineProps<{
     isNativeAndroid: boolean;
@@ -48,6 +48,7 @@ const captured = computed(() =>
     props.logs.map((log) => ({
         ...log,
         shortcut: shortcutForLog(log, props.accounts),
+        approval: approvalPrefill(log, props.accounts),
         convertId: convertible(log),
     })),
 );
@@ -69,6 +70,8 @@ const statuses: Record<CaptureLogStatus, { label: string; tone: string }> = {
     promo_ignored: { label: 'Promo Ignored', tone: 'bg-tile text-slate-700' },
     needs_amount: { label: 'Needs Amount', tone: 'bg-amber-100 text-amber-900' },
     paired_transfer: { label: 'Merged into Transfer', tone: 'bg-sky-100 text-sky-900' },
+    replaced_preauth: { label: 'Updated Pre-Auth', tone: 'bg-sky-100 text-sky-900' },
+    approval_prompt: { label: 'Approval Prompt', tone: 'bg-amber-100 text-amber-900' },
 };
 
 const stageTone = (stage: string) => {
@@ -206,6 +209,14 @@ if (props.isNativeAndroid) {
                     <p v-if="log.matched_account && log.amount_sen !== null" class="mt-1 text-[11px] font-semibold text-slate-600">
                         {{ formatRM(log.amount_sen) }} · {{ log.matched_account }}
                     </p>
+                    <button
+                        v-if="log.approval"
+                        type="button"
+                        class="btn-primary mt-2 w-full"
+                        @click="emit('wallet', 'expense', log.approval)"
+                    >
+                        Log Approved Payment
+                    </button>
                     <div v-if="log.convertId" class="mt-2">
                         <p class="text-[11px] font-semibold text-amber-900">Looks like your own transfer</p>
                         <button type="button" class="btn-secondary mt-1 w-full bg-white" @click="emit('convert', log.convertId)">

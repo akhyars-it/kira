@@ -198,7 +198,7 @@ export interface ImportBatchItem {
     created_at: string;
 }
 
-export type CaptureLogStatus = 'recorded' | 'duplicate' | 'unmatched' | 'promo_ignored' | 'needs_amount' | 'paired_transfer';
+export type CaptureLogStatus = 'recorded' | 'duplicate' | 'unmatched' | 'promo_ignored' | 'needs_amount' | 'paired_transfer' | 'replaced_preauth' | 'approval_prompt';
 
 /** What a captured alert already tells us about the payment it announces. */
 export interface ExpensePrefill {

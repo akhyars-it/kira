@@ -234,6 +234,7 @@ class NotificationCaptureTest extends KiraTestCase
 
     #[TestWith(['needs_amount'])]
     #[TestWith(['unmatched'])]
+    #[TestWith(['approval_prompt'])]
     public function test_entering_the_expense_marks_the_alert_as_recorded(string $status): void
     {
         app(NotificationIngestService::class)->ingest('Maybank Payment completed. Tap for details.', 'com.samsung.android.spay', 1);
@@ -272,6 +273,115 @@ class NotificationCaptureTest extends KiraTestCase
 
         $this->assertSame('recorded', $result['status']);
         $this->assertSame($this->account('Maybank MAE')->id, Transaction::sole()->account_id);
+    }
+
+    public function test_a_card_hold_is_replaced_by_the_settled_amount(): void
+    {
+        $ingest = app(NotificationIngestService::class);
+        $mae = $this->account('Maybank MAE');
+        $balance = $mae->balance_sen;
+
+        $ingest->ingest('MAE Visa Debit Shell MYR 30.00', 'com.samsung.android.spay', now()->getTimestampMs());
+        $this->travel(2)->minutes();
+        $result = $ingest->ingest('MAE Visa Debit Shell MYR 29.99', 'com.samsung.android.spay', now()->getTimestampMs());
+
+        $this->assertSame('replaced_preauth', $result['status']);
+        $transaction = Transaction::sole();
+        $this->assertSame(
+            [2999, $mae->id, 'card', 'Shell', $this->category('Transport')->id],
+            [$transaction->amount_sen, $transaction->account_id, $transaction->payment_method, $transaction->merchant_or_note, $transaction->category_id],
+        );
+        $this->assertSame($balance - 2999, $mae->refresh()->balance_sen);
+        $this->assertSame(['recorded', 'replaced_preauth'], NotificationLog::orderBy('id')->pluck('status')->all());
+    }
+
+    public function test_a_repeated_hold_alert_does_not_undo_the_settlement(): void
+    {
+        $ingest = app(NotificationIngestService::class);
+        $ingest->ingest('MAE Visa Debit Shell MYR 30.00', 'com.samsung.android.spay', now()->getTimestampMs());
+        $this->travel(2)->minutes();
+        $ingest->ingest('MAE Visa Debit Shell MYR 29.99', 'com.samsung.android.spay', now()->getTimestampMs());
+        $this->travel(1)->minutes();
+
+        $result = $ingest->ingest('MAE Visa Debit Shell MYR 30.00', 'com.samsung.android.spay', now()->getTimestampMs());
+
+        $this->assertSame('duplicate', $result['status']);
+        $this->assertSame(2999, Transaction::sole()->amount_sen);
+    }
+
+    #[TestWith(['MAE Visa Debit Petronas MYR 20.00', 16])]
+    #[TestWith(['MAE Visa Debit Shell MYR 20.00', 1])]
+    public function test_other_merchants_and_later_purchases_are_kept(string $second, int $minutes): void
+    {
+        $ingest = app(NotificationIngestService::class);
+        $ingest->ingest('MAE Visa Debit Shell MYR 30.00', 'com.samsung.android.spay', now()->getTimestampMs());
+        $this->travel(16)->minutes();
+        $ingest->ingest('MAE Visa Debit Shell MYR 11.00', 'com.samsung.android.spay', now()->getTimestampMs());
+        $this->travel($minutes === 1 ? 16 : 1)->minutes();
+
+        $ingest->ingest($second, 'com.samsung.android.spay', now()->getTimestampMs());
+
+        $this->assertDatabaseCount('transactions', 3);
+    }
+
+    public function test_a_hold_is_only_replaced_once(): void
+    {
+        $ingest = app(NotificationIngestService::class);
+
+        foreach (['30.00', '29.99', '12.00'] as $amount) {
+            $ingest->ingest("MAE Visa Debit Shell MYR {$amount}", 'com.samsung.android.spay', now()->getTimestampMs());
+            $this->travel(1)->minutes();
+        }
+
+        $this->assertSame([2999, 1200], Transaction::orderBy('id')->pluck('amount_sen')->all());
+    }
+
+    #[TestWith(['MAE Visa Debit Shell MYR 29.99', 'com.samsung.android.spay', 'Shell', 'maybank'])]
+    #[TestWith(['Maybank MAE Visa Debit Kedai Kopi Ah Seng RM 29.99', 'com.samsung.android.spay', 'Kedai Kopi Ah Seng', 'maybank'])]
+    #[TestWith(['Visa Petron Jalan Ampang MYR29.99. (Maybank)', 'com.samsung.android.spay', 'Petron Jalan Ampang', 'maybank'])]
+    #[TestWith(['CIMB Mastercard •• 1234 AEON MYR 29.99', 'com.samsung.android.spay', 'AEON', 'cimb'])]
+    #[TestWith(['Mastercard Debit Caltex MYR 29.99', null, 'Caltex', 'maybank'])]
+    public function test_reads_wallet_card_alerts(string $text, ?string $package, string $merchant, string $institution): void
+    {
+        $parsed = app(MalaysianNotificationParserService::class)->parse($text, $package);
+
+        $this->assertSame(
+            ['expense', 2999, $merchant, 'card'],
+            [$parsed['type'] ?? null, $parsed['amount_sen'] ?? null, $parsed['merchant_or_note'] ?? null, $parsed['payment_method'] ?? null],
+        );
+        $this->assertContains($institution, $parsed['suggested_institutions']);
+    }
+
+    public function test_a_bank_alert_titled_maybank_is_not_read_as_a_card_purchase(): void
+    {
+        $parsed = app(MalaysianNotificationParserService::class)
+            ->parse("Maybank You've received RM5.00 from ALI.", self::MAYBANK);
+
+        $this->assertSame('income', $parsed['type']);
+    }
+
+    public function test_a_new_petrol_station_is_filed_under_transport(): void
+    {
+        app(NotificationIngestService::class)->ingest("You've paid RM9.00 to Petronas Mesra.", self::MAYBANK, 1);
+
+        $this->assertSame($this->category('Transport')->id, Transaction::sole()->category_id);
+    }
+
+    public function test_a_secure2u_prompt_is_offered_for_logging(): void
+    {
+        $result = app(NotificationIngestService::class)
+            ->ingest('Maybank You have a Maybank2u transaction to be approved', self::MAYBANK, now()->getTimestampMs());
+
+        $this->assertSame('approval_prompt', $result['status']);
+        $this->assertDatabaseCount('transactions', 0);
+        $this->assertDatabaseHas('notification_logs', ['status' => 'approval_prompt', 'matched_account' => 'Maybank MAE']);
+    }
+
+    #[TestWith(['Secure2u activation successful'])]
+    #[TestWith(['Your Secure2u transaction to be approved has expired'])]
+    public function test_other_secure2u_notices_stay_unmatched(string $text): void
+    {
+        $this->assertSame('unparsed', app(NotificationIngestService::class)->ingest($text, self::MAYBANK, 1)['status']);
     }
 
     public function test_reads_a_bank_islam_alert_with_its_own_date(): void
@@ -339,11 +449,11 @@ class NotificationCaptureTest extends KiraTestCase
     public function test_a_merchant_filed_before_keeps_its_category(): void
     {
         $transport = $this->category('Transport');
-        $this->record(['merchant_or_note' => 'PETRONAS', 'category_id' => $transport->id]);
+        $this->record(['merchant_or_note' => 'AEON BIG', 'category_id' => $transport->id]);
         $ingest = app(NotificationIngestService::class);
 
-        $ingest->ingest("You've paid RM40.00 to Petronas.", self::MAYBANK, 1);
-        $ingest->ingest("You've paid RM9.00 to Petronas Mesra.", self::MAYBANK, 2);
+        $ingest->ingest("You've paid RM40.00 to Aeon Big.", self::MAYBANK, 1);
+        $ingest->ingest("You've paid RM9.00 to Aeon Big Express.", self::MAYBANK, 2);
 
         $this->assertSame($transport->id, Transaction::where('amount_sen', 4000)->sole()->category_id);
         $this->assertSame($this->uncategorisedExpense(), Transaction::where('amount_sen', 900)->sole()->category_id);

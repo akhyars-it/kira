@@ -9,7 +9,11 @@ use Carbon\Carbon;
  */
 class MalaysianNotificationParserService
 {
-    private const AMOUNT = 'RM\s?([\d,]+(?:\.\d{1,2})?)(?!\.?\d)';
+    private const AMOUNT = '(?:RM|MYR)\s?([\d,]+(?:\.\d{1,2})?)(?!\.?\d)';
+
+    /** How Samsung Wallet names a card, such as "MAE Visa Debit" or "CIMB Mastercard". */
+    private const CARD_LABEL = '(?:(?:MAE|Maybank|CIMB|RHB|Public Bank|Hong Leong|HLB)\b(?:\s+(?:Visa|Master\s?card)\b)?|(?:Visa|Master\s?card)\b)'
+        .'(?:\s+(?:Debit|Credit|Platinum|Gold|Signature|Classic|Infinite|Card)\b)*(?:\s*[•*·x]{1,4}\s?\d{4})?';
 
     /** How an alert addresses the owner: "You've", "You have just", "You have successfully". */
     private const YOU = 'You(?:\'ve| have)?(?:\s+(?:just|successfully))*\s+';
@@ -85,19 +89,21 @@ class MalaysianNotificationParserService
 
         $source = $this->sourceForPackage($package);
         $isWallet = $source === self::SAMSUNG_WALLET;
-        $found = $isWallet
+        $card = $this->matchCardPayment($text, $source);
+        $isCard = $card !== null;
+        $found = $card ?? ($isWallet
             ? $this->matchSamsungWallet($text)
             : $this->matchBankIslam($text)
                 ?? $this->matchIncoming($text)
                 ?? $this->matchReload($text, $source ?? $this->sourceMentioned($text))
-                ?? $this->matchOutgoing($text);
+                ?? $this->matchOutgoing($text));
 
         if ($found === null || $found['amount_sen'] < 1) {
             return null;
         }
 
         // The sending app is certain; a bank named in the text is next; wording is a guess.
-        $suggested = $isWallet
+        $suggested = $isWallet || $isCard
             ? $found['usual_source']
             : $source ?? $this->sourceMentioned($text) ?? $found['usual_source'];
         $merchant = $found['merchant_or_note'];
@@ -125,9 +131,11 @@ class MalaysianNotificationParserService
             'has_alert_time' => $time !== null,
             'occurred_at' => $time === null ? null : "{$transactedOn} {$time}",
             'is_self_transfer' => $found['type'] !== 'adjustment' && $this->keywords->matches($merchant, $text),
-            'payment_method' => $isWallet
-                ? (preg_match('/\bQR\b|DuitNow/i', $text) ? 'qr' : 'card')
-                : $this->paymentMethod($text, $suggested),
+            'payment_method' => match (true) {
+                $isCard => 'card',
+                $isWallet => preg_match('/\bQR\b|DuitNow/i', $text) ? 'qr' : 'card',
+                default => $this->paymentMethod($text, $suggested),
+            },
             'reference_hash' => hash('sha256', $hash),
         ];
     }
@@ -342,6 +350,46 @@ class MalaysianNotificationParserService
         }
 
         return null;
+    }
+
+    /**
+     * A card purchase written as "<card> <merchant> MYR <amount>". Samsung Wallet may
+     * use RM too. Pasted text must use MYR, which bank apps do not.
+     */
+    private function matchCardPayment(string $text, ?string $source): ?array
+    {
+        if ($source !== null && $source !== self::SAMSUNG_WALLET) {
+            return null;
+        }
+
+        $currency = $source === self::SAMSUNG_WALLET ? '(?:RM|MYR)' : 'MYR';
+        $pattern = '/^(?<card>'.self::CARD_LABEL.')\s+(?<merchant>.+?)\s+(?='.$currency.'\s?\d)'.self::AMOUNT.'/iu';
+
+        if (! preg_match($pattern, $text, $m)) {
+            return null;
+        }
+
+        // A title such as "Maybank" can come before the card's full name.
+        $merchant = trim(preg_replace('/^(?:'.self::CARD_LABEL.'\s+)+/iu', '', $m['merchant']), ' .,:-');
+
+        // Sentences and separators mean this is some other kind of alert.
+        if ($merchant === ''
+            || preg_match('/[•·|]|\b(?:paid|payment|purchase|transaction|transfer(?:red)?|received|completed|refund(?:ed)?|reload|top[ -]?up|you(?:\'ve)?|at)\b/iu', $merchant)
+            || preg_match('/^(?:'.self::CARD_LABEL.')$/iu', $merchant)) {
+            return null;
+        }
+
+        return $this->found('expense', $m[3], $merchant, 'Card payment', $this->walletCard($m['card']));
+    }
+
+    /** Maybank asks for approval in its app and gives no amount. */
+    public function isApprovalPrompt(string $rawText): bool
+    {
+        $text = $this->clean($rawText);
+
+        return preg_match('/transaction to be approved|secure2u/i', $text) === 1
+            && ! preg_match('/'.self::AMOUNT.'/i', $text)
+            && ! preg_match('/\b(?:failed|unsuccessful|declined|rejected|cancelled|expired|activat\w*)\b/i', $text);
     }
 
     /**

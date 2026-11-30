@@ -28,6 +28,12 @@ class NotificationLog extends Model
     /** Accounted for by a transfer between the owner's accounts. */
     public const PAIRED_TRANSFER = 'paired_transfer';
 
+    /** A card hold that was corrected to the settled amount. */
+    public const REPLACED_PREAUTH = 'replaced_preauth';
+
+    /** A payment waiting for approval in the bank's app. */
+    public const APPROVAL_PROMPT = 'approval_prompt';
+
     protected $guarded = [];
 
     protected function casts(): array
