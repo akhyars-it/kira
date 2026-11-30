@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import type { Account, Category, PaymentMethod, TransactionItem } from '@/types/kira';
+import type { Account, Category, PaymentMethod, TransactionItem, TransactionType } from '@/types/kira';
 import { useForm } from '@inertiajs/vue3';
-import { computed } from 'vue';
+import { computed, watch } from 'vue';
 import AccountPills from '../AccountPills.vue';
 import AmountInput from '../AmountInput.vue';
 import { evaluate } from '../calculator';
@@ -16,6 +16,8 @@ const props = defineProps<{
     transaction: TransactionItem;
     accounts: Account[];
     categories: Category[];
+    /** Opens the sheet ready to convert to this type. */
+    initialType?: TransactionType;
 }>();
 
 const emit = defineEmits<{ close: [] }>();
@@ -23,11 +25,16 @@ const emit = defineEmits<{ close: [] }>();
 const tx = props.transaction;
 
 const isIou = tx.iou_flow !== null;
-const isTransfer = tx.type === 'transfer' && !isIou;
-const hasCategory = tx.type === 'income' || tx.type === 'expense';
+/** Entries tied to an IOU, bill or goal, and adjustments, keep their type. */
+const convertible =
+    !isIou && !tx.recurring_commitment_id && !tx.savings_goal_id && tx.type !== 'adjustment';
+const types: Array<{ value: TransactionType; label: string }> = [
+    { value: 'expense', label: 'Expense' },
+    { value: 'income', label: 'Income' },
+    { value: 'transfer', label: 'Transfer' },
+];
 /** Archived accounts are not listed, so such an entry stays where it is. */
-const canMove = !isIou && props.accounts.some((a) => a.id === tx.account_id);
-const canRetarget = isTransfer && props.accounts.some((a) => a.id === tx.to_account_id);
+const isOpen = (id: number | null) => props.accounts.some((a) => a.id === id);
 
 const methods = (Object.keys(paymentMethods) as PaymentMethod[]).map((value) => ({
     value,
@@ -35,6 +42,7 @@ const methods = (Object.keys(paymentMethods) as PaymentMethod[]).map((value) => 
 }));
 
 const form = useForm({
+    type: tx.type,
     amount_rm: senToInput(tx.amount_sen),
     account_id: tx.account_id as number | null,
     to_account_id: tx.to_account_id,
@@ -44,8 +52,35 @@ const form = useForm({
     merchant_or_note: tx.merchant_or_note,
 });
 
+const isTransfer = computed(() => form.type === 'transfer' && !isIou);
+const hasCategory = computed(() => form.type === 'income' || form.type === 'expense');
+const converting = computed(() => form.type !== tx.type);
+const canMove = computed(() => !isIou && (converting.value || isOpen(tx.account_id)));
+const canRetarget = computed(
+    () => isTransfer.value && (converting.value || isOpen(tx.to_account_id)),
+);
+
 const filteredCategories = computed(() =>
-    props.categories.filter((category) => category.kind === tx.type),
+    props.categories.filter((category) => category.kind === form.type),
+);
+
+watch(
+    () => form.type,
+    (type) => {
+        form.clearErrors();
+        form.account_id = tx.account_id;
+        form.to_account_id = tx.to_account_id;
+        form.category_id =
+            type === tx.type
+                ? tx.category_id
+                : (filteredCategories.value.find((c) => c.name === 'Uncategorised')?.id ?? null);
+
+        // Money that came in arrived here, so the owner picks where it came from.
+        if (type === 'transfer' && tx.type === 'income') {
+            form.to_account_id = tx.account_id;
+            form.account_id = null;
+        }
+    },
 );
 
 const destinations = computed(() =>
@@ -53,6 +88,11 @@ const destinations = computed(() =>
 );
 
 const errors = computed(() => form.errors as Record<string, string>);
+
+// After the watcher exists, so the accounts are arranged for the new type.
+if (props.initialType && convertible) {
+    form.type = props.initialType;
+}
 
 const submit = () => {
     if (form.processing) {
@@ -63,6 +103,7 @@ const submit = () => {
         ...data,
         // An IOU's amount is fixed, so the original figure goes back untouched.
         amount_sen: isIou ? tx.amount_sen : parseSen(evaluate(amount_rm) ?? ''),
+        to_account_id: data.type === 'transfer' ? data.to_account_id : null,
     })).patch(`/transactions/${tx.id}`, {
         preserveScroll: true,
         onSuccess: () => emit('close'),
@@ -84,6 +125,9 @@ const submit = () => {
                 <span v-if="errors.amount_sen" class="field-error block" role="alert">{{ errors.amount_sen }}</span>
             </p>
             <AmountInput v-else v-model="form.amount_rm" :error="errors.amount_sen" calculator />
+
+            <PillGroup v-if="convertible" v-model="form.type" :options="types" segmented />
+            <span v-if="errors.type" class="field-error block" role="alert">{{ errors.type }}</span>
 
             <AccountPills
                 v-if="canMove"

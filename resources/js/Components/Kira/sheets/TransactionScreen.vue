@@ -96,7 +96,8 @@ watch(
         }
 
         if (!destinations.value.some((a) => a.id === form.to_account_id)) {
-            form.to_account_id = destinations.value[0]?.id ?? null;
+            // From an alert, guessing where the money went would be worse than asking.
+            form.to_account_id = props.prefill ? null : (destinations.value[0]?.id ?? null);
         }
 
         if (previous && type !== previous[0]) {
@@ -122,8 +123,8 @@ const submit = () => {
     form.transform(({ amount_rm, fee_rm, fee_category_id, ...data }) => ({
         ...data,
         amount_sen: amountSen(),
-        // Only an expense answers a payment alert.
-        ...(props.prefill?.logId && data.type === 'expense'
+        // Money coming in does not answer a payment alert.
+        ...(props.prefill?.logId && data.type !== 'income'
             ? { notification_log_id: props.prefill.logId }
             : {}),
         ...(data.type === 'transfer' && showFee.value

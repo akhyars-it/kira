@@ -7,6 +7,7 @@ use Inertia\Inertia;
 
 Route::get('/', [KiraController::class, 'index'])->name('kira.index');
 Route::post('/transactions', [KiraController::class, 'storeTransaction'])->name('kira.transactions.store');
+Route::put('/self-transfer-keywords', [KiraController::class, 'saveSelfTransferKeywords'])->name('kira.self-transfer-keywords.update');
 Route::patch('/transactions/{transaction}', [KiraController::class, 'updateTransaction'])->name('kira.transactions.update');
 Route::delete('/transactions/{transaction}', [KiraController::class, 'destroyTransaction'])->name('kira.transactions.destroy');
 Route::post('/accounts', [KiraController::class, 'storeAccount'])->name('kira.accounts.store');

@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import type { Account, CaptureLogStatus, ExpensePrefill, NotificationLogItem } from '@/types/kira';
-import { router } from '@inertiajs/vue3';
+import type { Account, CaptureLogStatus, ExpensePrefill, NotificationLogItem, TransactionItem } from '@/types/kira';
+import { router, useForm } from '@inertiajs/vue3';
 import { computed, onMounted, ref } from 'vue';
 import {
     captureStatus,
@@ -18,16 +18,38 @@ const props = defineProps<{
     isNativeAndroid: boolean;
     logs: NotificationLogItem[];
     accounts: Account[];
+    transactions: TransactionItem[];
+    keywords: string[];
 }>();
 
 const emit = defineEmits<{
     close: [];
     paste: [log?: NotificationLogItem];
-    expense: [prefill: ExpensePrefill];
+    wallet: [type: 'expense' | 'transfer', prefill: ExpensePrefill];
+    convert: [transactionId: number];
 }>();
 
+const keywordForm = useForm({ keywords: props.keywords.join(', ') });
+
+const saveKeywords = () =>
+    keywordForm.put('/self-transfer-keywords', {
+        preserveScroll: true,
+        onSuccess: () => (keywordForm.keywords = props.keywords.join(', ')),
+    });
+
+/** A single-sided entry whose other party looks like the owner. */
+const convertible = (log: NotificationLogItem) => {
+    const entry = log.self_transfer ? props.transactions.find((tx) => tx.id === log.transaction_id) : undefined;
+
+    return entry && (entry.type === 'income' || entry.type === 'expense') ? entry.id : null;
+};
+
 const captured = computed(() =>
-    props.logs.map((log) => ({ ...log, shortcut: shortcutForLog(log, props.accounts) })),
+    props.logs.map((log) => ({
+        ...log,
+        shortcut: shortcutForLog(log, props.accounts),
+        convertId: convertible(log),
+    })),
 );
 
 const events = computed(() =>
@@ -46,6 +68,7 @@ const statuses: Record<CaptureLogStatus, { label: string; tone: string }> = {
     unmatched: { label: 'Unmatched', tone: 'bg-amber-100 text-amber-900' },
     promo_ignored: { label: 'Promo Ignored', tone: 'bg-tile text-slate-700' },
     needs_amount: { label: 'Needs Amount', tone: 'bg-amber-100 text-amber-900' },
+    paired_transfer: { label: 'Merged into Transfer', tone: 'bg-sky-100 text-sky-900' },
 };
 
 const stageTone = (stage: string) => {
@@ -142,15 +165,18 @@ if (props.isNativeAndroid) {
                     </span>
                     <p v-if="event.title" class="mt-1.5 break-words text-xs font-semibold">{{ event.title }}</p>
                     <p v-if="event.text" class="mt-0.5 break-words text-xs text-slate-600">{{ event.text }}</p>
-                    <p v-if="event.shortcut === 'logged'" class="mt-2 text-xs font-semibold text-emerald-800">Expense logged</p>
-                    <button
-                        v-else-if="event.shortcut"
-                        type="button"
-                        class="btn-primary mt-2 w-full"
-                        @click="emit('expense', event.shortcut.prefill)"
-                    >
-                        Log {{ event.shortcut.accountName }} Expense
-                    </button>
+                    <p v-if="event.shortcut === 'logged'" class="mt-2 text-xs font-semibold text-emerald-800">Payment logged</p>
+                    <div v-else-if="event.shortcut" class="mt-2">
+                        <p class="text-[11px] font-semibold text-slate-600">From {{ event.shortcut.accountName }}</p>
+                        <div class="mt-1 grid grid-cols-2 gap-2">
+                            <button type="button" class="btn-primary px-2" @click="emit('wallet', 'expense', event.shortcut.prefill)">
+                                Log Expense
+                            </button>
+                            <button type="button" class="btn-secondary bg-white px-2" @click="emit('wallet', 'transfer', event.shortcut.prefill)">
+                                Log Transfer
+                            </button>
+                        </div>
+                    </div>
                 </li>
             </ul>
         </section>
@@ -180,14 +206,23 @@ if (props.isNativeAndroid) {
                     <p v-if="log.matched_account && log.amount_sen !== null" class="mt-1 text-[11px] font-semibold text-slate-600">
                         {{ formatRM(log.amount_sen) }} · {{ log.matched_account }}
                     </p>
-                    <button
-                        v-if="log.shortcut"
-                        type="button"
-                        class="btn-primary mt-2 w-full"
-                        @click="emit('expense', log.shortcut.prefill)"
-                    >
-                        Log {{ log.shortcut.accountName }} Expense
-                    </button>
+                    <div v-if="log.convertId" class="mt-2">
+                        <p class="text-[11px] font-semibold text-amber-900">Looks like your own transfer</p>
+                        <button type="button" class="btn-secondary mt-1 w-full bg-white" @click="emit('convert', log.convertId)">
+                            Convert to Transfer
+                        </button>
+                    </div>
+                    <div v-if="log.shortcut" class="mt-2">
+                        <p class="text-[11px] font-semibold text-slate-600">From {{ log.shortcut.accountName }}</p>
+                        <div class="mt-1 grid grid-cols-2 gap-2">
+                            <button type="button" class="btn-primary px-2" @click="emit('wallet', 'expense', log.shortcut.prefill)">
+                                Log Expense
+                            </button>
+                            <button type="button" class="btn-secondary bg-white px-2" @click="emit('wallet', 'transfer', log.shortcut.prefill)">
+                                Log Transfer
+                            </button>
+                        </div>
+                    </div>
                     <button
                         v-else-if="log.status === 'unmatched'"
                         type="button"
@@ -199,5 +234,17 @@ if (props.isNativeAndroid) {
                 </li>
             </ul>
         </section>
+
+        <form class="mt-6 border-t border-slate-100 pt-5" @submit.prevent="saveKeywords">
+            <label class="block">
+                <span class="section-label">Self-Transfer Keywords</span>
+                <textarea v-model="keywordForm.keywords" rows="2" class="field mt-2 text-sm" />
+                <span v-if="keywordForm.errors.keywords" class="field-error block" role="alert">{{ keywordForm.errors.keywords }}</span>
+            </label>
+            <p class="mt-1 text-xs text-slate-600">
+                Separate with commas. A payment to or from one of these is suggested as a transfer.
+            </p>
+            <button type="submit" class="btn-secondary mt-3 w-full" :disabled="keywordForm.processing">Save keywords</button>
+        </form>
     </BottomSheet>
 </template>

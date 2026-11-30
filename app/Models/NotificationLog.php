@@ -25,6 +25,9 @@ class NotificationLog extends Model
     /** Only the newest rows are kept. */
     public const KEEP = 30;
 
+    /** Accounted for by a transfer between the owner's accounts. */
+    public const PAIRED_TRANSFER = 'paired_transfer';
+
     protected $guarded = [];
 
     protected function casts(): array
@@ -32,6 +35,8 @@ class NotificationLog extends Model
         return [
             'amount_sen' => 'integer',
             'posted_at_ms' => 'integer',
+            'transaction_id' => 'integer',
+            'self_transfer' => 'boolean',
         ];
     }
 }

@@ -86,7 +86,9 @@ export const shortcutForEvent = (
         .sort((a, b) => a.delay - b.delay)[0]?.log;
 
     if (captured) {
-        return captured.status === 'recorded' ? 'logged' : shortcutForLog(captured, accounts);
+        return captured.status === 'recorded' || captured.status === 'paired_transfer'
+            ? 'logged'
+            : shortcutForLog(captured, accounts);
     }
 
     const account = accountFor(text, accounts);

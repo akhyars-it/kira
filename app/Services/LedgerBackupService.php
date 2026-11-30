@@ -378,6 +378,8 @@ class LedgerBackupService
                 'savings_goal_id' => ['nullable', 'integer', Rule::in($ids('savings_goals'))],
                 'iou_id' => ['nullable', 'integer', Rule::in($ids('ious'))],
                 'iou_flow' => ['nullable', 'in:in,out'],
+                'from_alerted_at' => $timestamps,
+                'to_alerted_at' => $timestamps,
             ],
         ];
 

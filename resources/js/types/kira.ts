@@ -198,9 +198,9 @@ export interface ImportBatchItem {
     created_at: string;
 }
 
-export type CaptureLogStatus = 'recorded' | 'duplicate' | 'unmatched' | 'promo_ignored' | 'needs_amount';
+export type CaptureLogStatus = 'recorded' | 'duplicate' | 'unmatched' | 'promo_ignored' | 'needs_amount' | 'paired_transfer';
 
-/** What a captured alert already tells us about the expense it announces. */
+/** What a captured alert already tells us about the payment it announces. */
 export interface ExpensePrefill {
     accountId: number;
     paymentMethod: PaymentMethod;
@@ -217,6 +217,9 @@ export interface NotificationLogItem {
     status: CaptureLogStatus;
     matched_account: string | null;
     amount_sen: number | null;
+    transaction_id: number | null;
+    /** The other party looks like the owner. */
+    self_transfer: boolean;
     created_at: string;
 }
 
@@ -264,7 +267,7 @@ export type SheetState =
     | { name: 'csv' }
     | { name: 'payment' }
     | { name: 'detail'; transactionId: number }
-    | { name: 'edit'; transactionId: number }
+    | { name: 'edit'; transactionId: number; type?: TransactionType }
     | { name: 'commitment'; commitmentId: number | null; group?: 'bills' | 'debt' }
     | { name: 'budget'; categoryId: number | null }
     | { name: 'goal' }

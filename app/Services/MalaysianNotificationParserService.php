@@ -67,10 +67,13 @@ class MalaysianNotificationParserService
 
     private const WALLET_PROMO = '/\b(?:coupons?|vouchers?|cashback|rewards?|points|deals?|boarding pass(?:es)?)\b/i';
 
+    public function __construct(private SelfTransferKeywords $keywords) {}
+
     /**
      * @return array{type: string, adjustment_flow: ?string, amount_sen: int, merchant_or_note: string,
      *     suggested_account: ?string, suggested_institutions: list<string>, transacted_on: string,
-     *     has_alert_time: bool, payment_method: string, reference_hash: string}|null
+     *     has_alert_time: bool, occurred_at: ?string, is_self_transfer: bool, payment_method: string,
+     *     reference_hash: string}|null
      */
     public function parse(string $rawText, ?string $package = null, ?int $postTimeMs = null): ?array
     {
@@ -120,6 +123,8 @@ class MalaysianNotificationParserService
             'suggested_institutions' => $suggested ? self::SOURCES[$suggested]['institutions'] : [],
             'transacted_on' => $transactedOn,
             'has_alert_time' => $time !== null,
+            'occurred_at' => $time === null ? null : "{$transactedOn} {$time}",
+            'is_self_transfer' => $found['type'] !== 'adjustment' && $this->keywords->matches($merchant, $text),
             'payment_method' => $isWallet
                 ? (preg_match('/\bQR\b|DuitNow/i', $text) ? 'qr' : 'card')
                 : $this->paymentMethod($text, $suggested),

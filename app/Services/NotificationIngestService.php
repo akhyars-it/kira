@@ -6,11 +6,19 @@ use App\Models\Account;
 use App\Models\Category;
 use App\Models\NotificationLog;
 use App\Models\Transaction;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 
 class NotificationIngestService
 {
     /** Android can post the same notification again moments later. */
     private const REPOST_WINDOW_MS = 15_000;
+
+    /** How far apart the two banks' alerts for one transfer can be. */
+    private const PAIR_MINUTES = 15;
+
+    /** How far an alert can be from the transfer already entered for it. */
+    private const CONFIRM_MINUTES = 30;
 
     public function __construct(
         private MalaysianNotificationParserService $parser,
@@ -51,13 +59,129 @@ class NotificationIngestService
                 : $this->finish($log, NotificationLog::UNMATCHED, 'error', 'No account available to record the transaction.');
         }
 
-        $transaction = $this->record($parsed, $account->id);
+        ['transaction' => $transaction, 'paired' => $paired] = $this->capture($parsed, $account->id, null, $postTimeMs);
         $log['matched_account'] = $account->name;
+        $log['transaction_id'] = $transaction->id;
+        $log['self_transfer'] = ! $paired && $parsed['is_self_transfer'];
 
         return [
-            ...$this->finish($log, NotificationLog::RECORDED, 'recorded', 'Notification recorded.'),
+            ...$paired
+                ? $this->finish($log, NotificationLog::PAIRED_TRANSFER, 'paired_transfer', 'Merged into a transfer.')
+                : $this->finish($log, NotificationLog::RECORDED, 'recorded', 'Notification recorded.'),
             'transaction_id' => $transaction->id,
         ];
+    }
+
+    /**
+     * Account for a parsed alert: as the other end of a transfer already known, as the
+     * second half that turns two entries into one transfer, or as a new entry.
+     *
+     * @param  array<string, mixed>  $parsed
+     * @return array{transaction: Transaction, paired: bool}
+     */
+    public function capture(array $parsed, int $accountId, ?int $categoryId = null, ?int $postTimeMs = null): array
+    {
+        return DB::transaction(function () use ($parsed, $accountId, $categoryId, $postTimeMs) {
+            $side = match (true) {
+                $parsed['type'] === 'expense' => 'out',
+                $parsed['type'] === 'income' || $parsed['adjustment_flow'] === Transaction::IOU_IN => 'in',
+                default => null,
+            };
+            // When the alert happened, as closely as it is known.
+            $at = match (true) {
+                $postTimeMs !== null => Carbon::createFromTimestampMs($postTimeMs)->setTimezone(config('app.timezone')),
+                $parsed['occurred_at'] !== null => Carbon::parse($parsed['occurred_at'], config('app.timezone')),
+                default => null,
+            };
+
+            $transfer = $side === null ? null : ($this->confirmTransfer($side, $parsed, $accountId, $at)
+                ?? $this->pairWithOtherAlert($side, $parsed, $accountId, $at));
+
+            return $transfer !== null
+                ? ['transaction' => $transfer, 'paired' => true]
+                : ['transaction' => $this->record($parsed, $accountId, $categoryId), 'paired' => false];
+        });
+    }
+
+    /**
+     * A transfer already in the ledger that has not yet had an alert for this end.
+     *
+     * @param  array<string, mixed>  $parsed
+     */
+    private function confirmTransfer(string $side, array $parsed, int $accountId, ?Carbon $at): ?Transaction
+    {
+        [$accountColumn, $alertColumn] = $side === 'out'
+            ? ['account_id', 'from_alerted_at']
+            : ['to_account_id', 'to_alerted_at'];
+
+        $transfer = Transaction::query()
+            ->where('type', 'transfer')
+            ->whereNull('iou_flow')
+            ->whereNotNull('to_account_id')
+            ->where($accountColumn, $accountId)
+            ->whereNull($alertColumn)
+            ->where('amount_sen', $parsed['amount_sen'])
+            ->whereDate('transacted_on', $parsed['transacted_on'])
+            ->when($at, fn ($query) => $query->whereBetween('created_at', [
+                $at->copy()->subMinutes(self::CONFIRM_MINUTES),
+                $at->copy()->addMinutes(self::CONFIRM_MINUTES),
+            ]))
+            ->latest('id')
+            ->first();
+
+        $transfer?->update([$alertColumn => now()]);
+
+        return $transfer;
+    }
+
+    /**
+     * The opposite movement of the same amount on another account, close in time, means
+     * the owner moved money: the earlier entry becomes the transfer.
+     *
+     * @param  array<string, mixed>  $parsed
+     */
+    private function pairWithOtherAlert(string $side, array $parsed, int $accountId, ?Carbon $at): ?Transaction
+    {
+        $other = Transaction::query()
+            ->unpairedAlert($side === 'out' ? 'in' : 'out')
+            ->where('account_id', '!=', $accountId)
+            ->whereHas('account', fn ($query) => $query->where('is_archived', false))
+            ->where('amount_sen', $parsed['amount_sen'])
+            ->when(
+                $at,
+                // The two can fall either side of midnight.
+                fn ($query) => $query->whereBetween('created_at', [
+                    $at->copy()->subMinutes(self::PAIR_MINUTES),
+                    $at->copy()->addMinutes(self::PAIR_MINUTES),
+                ]),
+                fn ($query) => $query->whereDate('transacted_on', $parsed['transacted_on']),
+            )
+            ->latest('id')
+            ->first();
+
+        if ($other === null) {
+            return null;
+        }
+
+        [$fromId, $toId] = $side === 'out' ? [$accountId, $other->account_id] : [$other->account_id, $accountId];
+
+        $transfer = $this->ledger->update($other, [
+            'type' => 'transfer',
+            'account_id' => $fromId,
+            'to_account_id' => $toId,
+            'category_id' => null,
+            'payment_method' => 'transfer',
+            'merchant_or_note' => 'Transfer to '.Account::findOrFail($toId)->name,
+        ]);
+        $transfer->update(['from_alerted_at' => now(), 'to_alerted_at' => now()]);
+
+        // The first alert is now part of the transfer too.
+        NotificationLog::where('transaction_id', $transfer->id)->update([
+            'status' => NotificationLog::PAIRED_TRANSFER,
+            'self_transfer' => false,
+        ]);
+
+        return $transfer;
     }
 
     /**
@@ -89,7 +213,7 @@ class NotificationIngestService
     private function isRepost(string $text, ?string $package, int $postTimeMs): bool
     {
         return NotificationLog::query()
-            ->whereIn('status', [NotificationLog::RECORDED, NotificationLog::NEEDS_AMOUNT])
+            ->whereIn('status', [NotificationLog::RECORDED, NotificationLog::NEEDS_AMOUNT, NotificationLog::PAIRED_TRANSFER])
             ->where('package_name', $package)
             ->where('raw_text', $text)
             ->whereBetween('posted_at_ms', [$postTimeMs - self::REPOST_WINDOW_MS, $postTimeMs + self::REPOST_WINDOW_MS])
@@ -126,6 +250,15 @@ class NotificationIngestService
     public function isDuplicate(array $parsed, string $text, ?string $package = null, ?int $postTimeMs = null): bool
     {
         if (Transaction::where('reference_hash', $parsed['reference_hash'])->exists()) {
+            return true;
+        }
+
+        // An alert merged into a transfer leaves no hash of its own. One that prints
+        // its time is the same payment whenever the same words come again.
+        if ($parsed['has_alert_time'] && NotificationLog::query()
+            ->where('status', NotificationLog::PAIRED_TRANSFER)
+            ->where('raw_text', $text)
+            ->exists()) {
             return true;
         }
 

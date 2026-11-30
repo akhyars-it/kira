@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\Account;
 use App\Models\Iou;
+use App\Models\NotificationLog;
 use App\Models\RecurringCommitment;
 use App\Models\SavingsGoal;
 use App\Models\Transaction;
@@ -12,6 +13,9 @@ use Illuminate\Support\Facades\DB;
 
 class TransactionLedgerService
 {
+    /** How long after a bank alert a hand-entered transfer still replaces it. */
+    private const REPLACE_ALERT_MINUTES = 30;
+
     /**
      * A transfer with an "iou_id" and no destination moves money in or out of one account,
      * decided by "iou_direction" (the IOU's own direction when omitted): "i_owe" money
@@ -21,6 +25,13 @@ class TransactionLedgerService
     public function record(array $data): Transaction
     {
         return DB::transaction(function () use ($data) {
+            $replaced = [];
+
+            if (($data['merge_alerts'] ?? true) && $this->isOwnTransfer($data)) {
+                $replaced = $this->removeAlertsFor($data);
+            }
+
+            unset($data['merge_alerts']);
             $amountSen = (int) $data['amount_sen'];
             $account = Account::lockForUpdate()->findOrFail($data['account_id']);
 
@@ -55,7 +66,18 @@ class TransactionLedgerService
                 $data['payment_method'] ??= 'transfer';
             }
 
-            return Transaction::create($data);
+            $transaction = Transaction::create($data);
+
+            if ($replaced !== []) {
+                NotificationLog::whereIn('transaction_id', $replaced)->update([
+                    'status' => NotificationLog::PAIRED_TRANSFER,
+                    'transaction_id' => $transaction->id,
+                ]);
+            }
+
+            $transaction->replacedBankAlert = $replaced !== [];
+
+            return $transaction;
         });
     }
 
@@ -153,7 +175,7 @@ class TransactionLedgerService
 
     /**
      * Correct an entry in place: its old effect on balances, goals and instalments is
-     * undone and the new one applied. The type and every link stay as they were.
+     * undone and the new one applied. Links stay as they were.
      *
      * @param  array<string, mixed>  $changes
      */
@@ -170,7 +192,18 @@ class TransactionLedgerService
                 -$oldAmountSen,
             );
 
-            $transaction->fill(Arr::except($changes, ['type', 'iou_id', 'iou_flow', 'adjustment_flow']));
+            $oldType = $transaction->type;
+            $oldAccountId = $transaction->account_id;
+
+            $transaction->fill(Arr::except($changes, ['iou_id', 'iou_flow']));
+
+            if ($transaction->type !== 'adjustment') {
+                $transaction->adjustment_flow = null;
+            }
+
+            if ($transaction->type !== $oldType) {
+                $this->carryAlertToNewType($transaction, $oldType, $oldAccountId);
+            }
 
             $this->moveBalances(
                 Account::lockForUpdate()->findOrFail($transaction->account_id),
@@ -219,6 +252,70 @@ class TransactionLedgerService
                 'payment_method' => 'transfer',
             ]);
         });
+    }
+
+    /**
+     * A transfer between two of the owner's accounts, typed in by hand.
+     *
+     * @param  array<string, mixed>  $data
+     */
+    private function isOwnTransfer(array $data): bool
+    {
+        return $data['type'] === 'transfer'
+            && ($data['source'] ?? 'manual') === 'manual'
+            && ! empty($data['to_account_id'])
+            && empty($data['iou_id']);
+    }
+
+    /**
+     * A bank alert that arrived just before the transfer was entered recorded one side
+     * of it as spending or income. That entry is reversed and removed.
+     *
+     * @param  array<string, mixed>  $data
+     * @return list<int> Ids of the removed entries.
+     */
+    private function removeAlertsFor(array &$data): array
+    {
+        $removed = [];
+
+        foreach (['from' => ['out', 'account_id'], 'to' => ['in', 'to_account_id']] as $end => [$side, $column]) {
+            $alert = Transaction::query()
+                ->unpairedAlert($side)
+                ->where('account_id', $data[$column])
+                ->where('amount_sen', (int) $data['amount_sen'])
+                ->whereDate('transacted_on', $data['transacted_on'])
+                ->where('created_at', '>=', now()->subMinutes(self::REPLACE_ALERT_MINUTES))
+                ->latest('id')
+                ->first();
+
+            if ($alert !== null) {
+                $data["{$end}_alerted_at"] = $alert->created_at;
+                $removed[] = $alert->id;
+                $this->reverseAndDelete($alert);
+            }
+        }
+
+        return $removed;
+    }
+
+    /**
+     * When a captured entry becomes a transfer, its alert accounts for the end it was
+     * on. An entry that stops being a transfer accounts for neither.
+     */
+    private function carryAlertToNewType(Transaction $transaction, string $oldType, int $oldAccountId): void
+    {
+        $transaction->from_alerted_at = null;
+        $transaction->to_alerted_at = null;
+
+        if ($transaction->type !== 'transfer' || $transaction->source !== 'notification_parser') {
+            return;
+        }
+
+        if ($oldType === 'expense' && $transaction->account_id === $oldAccountId) {
+            $transaction->from_alerted_at = $transaction->created_at;
+        } elseif ($oldType !== 'expense' && $transaction->to_account_id === $oldAccountId) {
+            $transaction->to_alerted_at = $transaction->created_at;
+        }
     }
 
     /**

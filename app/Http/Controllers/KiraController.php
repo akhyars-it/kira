@@ -15,6 +15,7 @@ use App\Services\HealthScoreService;
 use App\Services\LedgerBackupService;
 use App\Services\MalaysianNotificationParserService;
 use App\Services\NotificationIngestService;
+use App\Services\SelfTransferKeywords;
 use App\Services\StatementCsvImportService;
 use App\Services\TransactionLedgerService;
 use Illuminate\Http\JsonResponse;
@@ -134,7 +135,11 @@ class KiraController extends Controller
             'notificationLogs' => NotificationLog::query()
                 ->orderByDesc('id')
                 ->limit(NotificationLog::KEEP)
-                ->get(['id', 'package_name', 'raw_text', 'status', 'matched_account', 'amount_sen', 'created_at']),
+                ->get([
+                    'id', 'package_name', 'raw_text', 'status', 'matched_account', 'amount_sen',
+                    'transaction_id', 'self_transfer', 'created_at',
+                ]),
+            'selfTransferKeywords' => app(SelfTransferKeywords::class)->all(),
             'importBatches' => ImportBatch::query()
                 ->orderByDesc('id')
                 ->limit(5)
@@ -188,15 +193,8 @@ class KiraController extends Controller
         $logId = $data['notification_log_id'] ?? null;
         unset($data['fee_sen'], $data['fee_category_id'], $data['notification_log_id']);
 
-        DB::transaction(function () use ($data, $ledger, $feeSen, $feeCategoryId, $logId) {
-            if ($logId !== null) {
-                NotificationLog::whereKey($logId)
-                    // Wallet alerts captured by older versions are still "unmatched".
-                    ->whereIn('status', [NotificationLog::NEEDS_AMOUNT, NotificationLog::UNMATCHED])
-                    ->update(['status' => NotificationLog::RECORDED, 'amount_sen' => $data['amount_sen']]);
-            }
-
-            $ledger->record([
+        $merged = DB::transaction(function () use ($data, $ledger, $feeSen, $feeCategoryId, $logId) {
+            $transaction = $ledger->record([
                 ...$data,
                 'source' => 'manual',
                 'to_account_id' => $data['type'] === 'transfer' ? $data['to_account_id'] : null,
@@ -216,9 +214,26 @@ class KiraController extends Controller
                     'payment_method' => 'transfer',
                 ]);
             }
+
+            if ($logId !== null) {
+                NotificationLog::whereKey($logId)
+                    // Wallet alerts captured by older versions are still "unmatched".
+                    ->whereIn('status', [NotificationLog::NEEDS_AMOUNT, NotificationLog::UNMATCHED])
+                    ->update([
+                        'status' => $data['type'] === 'transfer' ? NotificationLog::PAIRED_TRANSFER : NotificationLog::RECORDED,
+                        'amount_sen' => $data['amount_sen'],
+                        'transaction_id' => $transaction->id,
+                    ]);
+            }
+
+            return $transaction->replacedBankAlert;
         });
 
-        return back()->with('status', $feeSen > 0 ? 'Transfer and charges recorded.' : 'Transaction recorded.');
+        return back()->with('status', match (true) {
+            $merged => 'Merged with recent bank alert',
+            $feeSen > 0 => 'Transfer and charges recorded.',
+            default => 'Transaction recorded.',
+        });
     }
 
     public function updateTransaction(
@@ -227,8 +242,17 @@ class KiraController extends Controller
         TransactionLedgerService $ledger,
     ): RedirectResponse {
         $isIou = $transaction->iou_flow !== null;
-        $isTransfer = $transaction->type === 'transfer' && ! $isIou;
-        $needsCategory = in_array($transaction->type, ['income', 'expense'], true);
+        // Entries tied to an IOU, bill or goal, and adjustments, keep their type.
+        $convertible = ! $isIou
+            && $transaction->recurring_commitment_id === null
+            && $transaction->savings_goal_id === null
+            && $transaction->type !== 'adjustment';
+        $type = $request->validate([
+            'type' => ['sometimes', 'required', Rule::in($convertible ? ['expense', 'income', 'transfer'] : [$transaction->type])],
+        ])['type'] ?? $transaction->type;
+        $isConverting = $type !== $transaction->type;
+        $isTransfer = $type === 'transfer' && ! $isIou;
+        $needsCategory = in_array($type, ['income', 'expense'], true);
         // An entry may stay on an account that has since been archived.
         $account = fn (?int $current) => Rule::exists('accounts', 'id')->where(
             fn ($query) => $query->where('is_archived', false)->orWhere('id', $current),
@@ -239,9 +263,9 @@ class KiraController extends Controller
             'category_id' => [
                 Rule::excludeIf(! $needsCategory),
                 // Some bill payments were saved without one.
-                Rule::requiredIf($transaction->category_id !== null),
+                Rule::requiredIf($isConverting || $transaction->category_id !== null),
                 'nullable',
-                Rule::exists('categories', 'id')->where('kind', $transaction->type),
+                Rule::exists('categories', 'id')->where('kind', $type),
             ],
             'amount_sen' => ['required', 'integer', 'min:1'],
             'merchant_or_note' => ['required', 'string', 'max:255'],
@@ -256,7 +280,7 @@ class KiraController extends Controller
             'transacted_on' => 'date',
         ]);
 
-        if ($isTransfer && $transaction->to_account_id !== null) {
+        if ($isTransfer && ($isConverting || $transaction->to_account_id !== null)) {
             $destination = $request->validate([
                 'to_account_id' => ['required', 'integer', 'different:account_id', $account($transaction->to_account_id)],
             ], [], ['to_account_id' => 'destination account']);
@@ -268,6 +292,11 @@ class KiraController extends Controller
             throw ValidationException::withMessages([
                 'amount_sen' => 'To change the amount or account of an IOU entry, delete the IOU and add it again.',
             ]);
+        }
+
+        if ($isConverting) {
+            $data['type'] = $type;
+            $data[$isTransfer ? 'category_id' : 'to_account_id'] = null;
         }
 
         $ledger->update($transaction, $data);
@@ -314,6 +343,7 @@ class KiraController extends Controller
                     'category_id' => null,
                     'amount_sen' => $data['opening_balance_sen'],
                     'merchant_or_note' => 'Opening transfer to '.$account->name,
+                    'merge_alerts' => false,
                     'transacted_on' => now()->toDateString(),
                     'source' => 'manual',
                 ]);
@@ -420,9 +450,13 @@ class KiraController extends Controller
             ->whereKey($data['category_id'] ?? null)
             ->value('id');
 
-        $ingest->record($parsed, (int) $data['account_id'], $categoryId);
+        $paired = $ingest->capture($parsed, (int) $data['account_id'], $categoryId)['paired'];
 
-        return back()->with('status', 'Notification parsed and recorded.');
+        return back()->with('status', match (true) {
+            $paired => 'Merged into a transfer.',
+            $parsed['is_self_transfer'] => 'Recorded. This looks like your own transfer: edit it to make it a Transfer.',
+            default => 'Notification parsed and recorded.',
+        });
     }
 
     public function importCsv(Request $request, StatementCsvImportService $importer): RedirectResponse
@@ -460,6 +494,15 @@ class KiraController extends Controller
             'status',
             "Imported {$batch->imported_count} rows ({$batch->skipped_duplicates} duplicates skipped).",
         );
+    }
+
+    public function saveSelfTransferKeywords(Request $request, SelfTransferKeywords $keywords): RedirectResponse
+    {
+        $data = $request->validate(['keywords' => ['present', 'nullable', 'string', 'max:500']]);
+
+        $keywords->save((string) $data['keywords']);
+
+        return back()->with('status', 'Self-transfer keywords saved.');
     }
 
     public function storeCommitment(Request $request): RedirectResponse
@@ -732,7 +775,7 @@ class KiraController extends Controller
 
         $status = match ($result['status']) {
             'recorded' => 201,
-            'duplicate', 'unparsed', 'promo_ignored', 'no_account', 'needs_amount' => 200,
+            'duplicate', 'unparsed', 'promo_ignored', 'no_account', 'needs_amount', 'paired_transfer' => 200,
             default => 422,
         };
 

@@ -68,6 +68,7 @@ const props = defineProps<{
     categorySpendSen: Record<string, number>;
     importBatches: ImportBatchItem[];
     notificationLogs: NotificationLogItem[];
+    selfTransferKeywords: string[];
 }>();
 
 const page = usePage();
@@ -367,6 +368,7 @@ onUnmounted(() => {
             :transaction="detail"
             :accounts="accounts"
             :categories="categories"
+            :initial-type="sheet.type"
             @close="openSheet({ name: 'detail', transactionId: detail.id })"
         />
         <CommitmentSheet
@@ -417,7 +419,10 @@ onUnmounted(() => {
             :is-native-android="isNativeAndroid"
             :logs="notificationLogs"
             :accounts="accounts"
-            @expense="openSheet({ name: 'transaction', type: 'expense', accountId: $event.accountId, prefill: $event })"
+            :transactions="transactions"
+            :keywords="selfTransferKeywords"
+            @wallet="(type, prefill) => openSheet({ name: 'transaction', type, accountId: prefill.accountId, prefill })"
+            @convert="openSheet({ name: 'edit', transactionId: $event, type: 'transfer' })"
             @close="closeSheet"
             @paste="openSheet({ name: 'parse', prefill: $event && { raw_text: $event.raw_text, package: $event.package_name } })"
         />

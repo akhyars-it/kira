@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -19,6 +20,9 @@ class Transaction extends Model
     public const NOTE_LIMIT = 255;
 
     protected $guarded = [];
+
+    /** Set on a new transfer that a recent bank alert was folded into. Not stored. */
+    public bool $replacedBankAlert = false;
 
     /**
      * A description that is always present and fits the column, so every saved row can
@@ -43,7 +47,27 @@ class Transaction extends Model
         return [
             'amount_sen' => 'integer',
             'transacted_on' => 'date:Y-m-d',
+            'from_alerted_at' => 'datetime',
+            'to_alerted_at' => 'datetime',
         ];
+    }
+
+    /**
+     * Entries a bank alert recorded on its own that can be one side of a transfer:
+     * "out" is money leaving an account and "in" is money arriving, including a
+     * wallet reload. Entries tied to a bill, goal or IOU are left alone.
+     */
+    public function scopeUnpairedAlert(Builder $query, string $side): void
+    {
+        $query->where('source', 'notification_parser')
+            ->whereNull('iou_flow')
+            ->whereNull('recurring_commitment_id')
+            ->whereNull('savings_goal_id')
+            ->where(fn (Builder $query) => $side === 'out'
+                ? $query->where('type', 'expense')
+                : $query->where('type', 'income')->orWhere(
+                    fn (Builder $query) => $query->where('type', 'adjustment')->where('adjustment_flow', self::IOU_IN),
+                ));
     }
 
     public function account(): BelongsTo

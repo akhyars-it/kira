@@ -237,6 +237,7 @@ class NotificationCaptureTest extends KiraTestCase
     public function test_entering_the_expense_marks_the_alert_as_recorded(string $status): void
     {
         app(NotificationIngestService::class)->ingest('Maybank Payment completed. Tap for details.', 'com.samsung.android.spay', 1);
+        // Kept simple: this is about the log, not about merging.
         NotificationLog::query()->update(['status' => $status]);
 
         $this->post('/transactions', [
